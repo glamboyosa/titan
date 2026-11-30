@@ -148,6 +148,21 @@ describe('buildRecap', () => {
     expect(streak.longestStreak).toBe(3);
   });
 
+  it('counts each week once when a later block takes over', () => {
+    // A copy of Titan Build from Nov 30 replaces its weeks 3–8; each week should count once.
+    const takeover = { ...titanBuild, id: 'takeover', startDate: '2026-11-30' };
+    const streak = buildRecap({
+      year: '2026',
+      today: '2026-12-20',
+      sets: ['2026-11-16', '2026-11-23', '2026-11-30', '2026-12-07'].flatMap(fullWeek),
+      evidence: [],
+      runs: [],
+      blocks: [takeover, titanBuild],
+      away: [],
+    });
+    expect(streak.longestStreak).toBe(4);
+  });
+
   it('is empty for a year with nothing logged', () => {
     expect(buildRecap({ year: '2024', today: '2026-12-31', sets: [], evidence: [], runs: [], blocks: [titanBuild], away: [] })).toEqual({
       volume: 0,

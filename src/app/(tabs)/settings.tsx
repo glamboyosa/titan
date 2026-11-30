@@ -3,6 +3,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { TextInput, View } from 'react-native';
 
+import { hasOpenAIKey, removeOpenAIKey, saveOpenAIKey } from '@/ai/openai-key';
 import { LoginSheet, type LoginPage } from '@/components/login-sheet';
 import { Screen } from '@/components/screen';
 import { Button } from '@/components/ui/button';
@@ -268,6 +269,99 @@ const GymMasterConnection = () => {
   );
 };
 
+/** The OpenAI key for block generation: pasted once, kept in secure storage, never shown again. */
+const OpenAIKey = () => {
+  const { colors } = useTheme();
+  const [keySet, setKeySet] = useState<boolean | null>(null);
+  const [apiKey, setApiKey] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const { busy, error, attempt } = useAttempt();
+
+  useEffect(() => {
+    attempt(async () => setKeySet(await hasOpenAIKey()));
+  }, [attempt]);
+
+  const ready = apiKey.trim() !== '' && !busy;
+  const save = () =>
+    ready &&
+    attempt(async () => {
+      await saveOpenAIKey(apiKey.trim());
+      setApiKey('');
+      setKeySet(true);
+    });
+
+  return (
+    <View style={{ gap: space.md }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Text variant="display" size="md">
+          OpenAI
+        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+          <View style={{ width: 8, height: 8, backgroundColor: keySet ? colors.run : colors.rule }} />
+          <Text variant="label" tone={keySet ? 'run' : 'muted'}>
+            {keySet === null ? 'Checking' : keySet ? 'Key set' : 'No key'}
+          </Text>
+        </View>
+      </View>
+      {keySet === false && (
+        <>
+          <View style={{ gap: space.xs }}>
+            <Text variant="label">API key</Text>
+            <TextInput
+              accessibilityLabel="OpenAI API key"
+              value={apiKey}
+              onChangeText={setApiKey}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="done"
+              onSubmitEditing={save}
+              style={{
+                minHeight: 52,
+                paddingHorizontal: space.md,
+                borderWidth: border.heavy,
+                borderColor: colors.ink,
+                color: colors.ink,
+                fontFamily: fonts.body,
+                // 16 keeps iOS Safari from zooming the page when the field takes focus.
+                fontSize: 16,
+              }}
+            />
+          </View>
+          <Button label="Save key" disabled={!ready} onPress={save} />
+        </>
+      )}
+      {keySet &&
+        (confirming ? (
+          <View style={{ gap: space.sm }}>
+            <Text>Forget the OpenAI key on this phone?</Text>
+            <View style={{ flexDirection: 'row', gap: space.sm }}>
+              <View style={{ flex: 1 }}>
+                <Button label="Cancel" variant="secondary" onPress={() => setConfirming(false)} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Button
+                  label="Remove key"
+                  disabled={busy}
+                  onPress={() =>
+                    attempt(async () => {
+                      await removeOpenAIKey();
+                      setConfirming(false);
+                      setKeySet(false);
+                    })
+                  }
+                />
+              </View>
+            </View>
+          </View>
+        ) : (
+          <Button label="Remove key" variant="secondary" onPress={() => setConfirming(true)} />
+        ))}
+      {error && <Text accessibilityLiveRegion="polite">{error}</Text>}
+    </View>
+  );
+};
+
 const SettingsScreen = () => (
   <Screen title="Settings">
     <Text variant="label" accessibilityRole="header">
@@ -294,6 +388,11 @@ const SettingsScreen = () => (
     />
     <Rule />
     <GymMasterConnection />
+    <Rule weight="heavy" />
+    <Text variant="label" accessibilityRole="header">
+      AI
+    </Text>
+    <OpenAIKey />
   </Screen>
 );
 

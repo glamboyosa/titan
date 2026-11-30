@@ -32,12 +32,13 @@ const SummaryScreen = () => {
   const { training } = useTraining();
   const [summary, setSummary] = useState<SessionSummary>();
 
-  const plan = training?.block && date ? dayPlan(training.block, date, training.away) : undefined;
+  const block = training && date ? training.blockFor(date) : null;
+  const plan = training && block && date ? dayPlan(block, date, training.away) : undefined;
   const session = plan?.kind === 'session' ? plan : undefined;
 
   useEffect(() => {
-    if (!date || !training?.block) return;
-    const { block, away } = training;
+    if (!date || !training || !block) return;
+    const { away } = training;
     const today = dayPlan(block, date, away);
     if (today.kind !== 'session') return;
     let cancelled = false;
@@ -69,7 +70,7 @@ const SummaryScreen = () => {
     return () => {
       cancelled = true;
     };
-  }, [db, date, training]);
+  }, [db, date, training, block]);
 
   if (!date) return <Screen title="Summary" subtitle="This link has no valid date." />;
   if (training && !session) return <Screen title="Summary" subtitle="No strength session planned for this day." />;

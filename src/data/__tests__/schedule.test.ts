@@ -1,6 +1,6 @@
-import { addDays, daysBetween, dayPlan, formatDay, formatRange, sessionsBetween, startOfWeek, toLocalDate, weekdayOf } from '@/data/schedule';
+import { addDays, blockOn, currentBlock, daysBetween, dayPlan, formatDay, formatRange, nextBlock, sessionsBetween, startOfWeek, toLocalDate, weekdayOf } from '@/data/schedule';
 import { titanBuild } from '@/data/titan-build';
-import type { Away } from '@/data/types';
+import type { Away, Block } from '@/data/types';
 
 const noAway: Away[] = [];
 
@@ -70,11 +70,11 @@ describe('dayPlan for Titan Build', () => {
 describe('sessionsBetween', () => {
   it('counts planned sessions in an away trip, inclusive of both ends', () => {
     // Fri 4 Dec to Mon 7 Dec: Friday's and Monday's sessions.
-    expect(sessionsBetween(titanBuild, '2026-12-04', '2026-12-07')).toBe(2);
+    expect(sessionsBetween(() => titanBuild, '2026-12-04', '2026-12-07')).toBe(2);
   });
 
   it('ignores days outside the block', () => {
-    expect(sessionsBetween(titanBuild, '2027-01-08', '2027-01-20')).toBe(1);
+    expect(sessionsBetween(() => titanBuild, '2027-01-08', '2027-01-20')).toBe(1);
   });
 });
 
@@ -84,5 +84,61 @@ describe('Titan Build seed', () => {
       Array.from({ length: phase.toWeek - phase.fromWeek + 1 }, (_, index) => phase.fromWeek + index),
     );
     expect(covered).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+});
+
+describe('blocks by date', () => {
+  // Titan Build runs Nov 16 – Jan 10. The next block starts mid-way, on Mon Dec 7.
+  const next: Block = { ...titanBuild, id: 'next', name: 'Next', startDate: '2026-12-07', weeks: 4 };
+  // Newest accepted first, as `listBlocks` returns them.
+  const blocks = [next, titanBuild];
+
+  it('keeps the current block before the next one starts', () => {
+    expect(blockOn(blocks, '2026-12-06')).toBe(titanBuild);
+    expect(currentBlock(blocks, '2026-12-06')).toBe(titanBuild);
+    expect(nextBlock(blocks, '2026-12-06')).toBe(next);
+  });
+
+  it('hands over on the start day, where the later start wins the overlap', () => {
+    expect(blockOn(blocks, '2026-12-07')).toBe(next);
+    expect(nextBlock(blocks, '2026-12-07')).toBeNull();
+  });
+
+  it('keeps the newer block after the old one ends', () => {
+    const longer: Block = { ...next, weeks: 8 };
+    expect(blockOn([longer, titanBuild], '2027-01-11')).toBe(longer);
+  });
+
+  it('goes back to the old block for its last days when the newer one ends first', () => {
+    // The 4-week block ends Jan 3; only Titan Build's range still contains Jan 4–10.
+    expect(blockOn(blocks, '2027-01-04')).toBe(titanBuild);
+    expect(blockOn(blocks, '2027-01-11')).toBeNull();
+    expect(currentBlock(blocks, '2027-01-11')).toBe(titanBuild);
+  });
+
+  it('takes the block accepted later when two start on the same day', () => {
+    const redo = { ...next, id: 'redo' };
+    expect(blockOn([redo, next, titanBuild], '2026-12-07')).toBe(redo);
+  });
+
+  it('picks up after a gap between blocks', () => {
+    const later: Block = { ...titanBuild, id: 'later', startDate: '2027-02-01', weeks: 4 };
+    const both = [later, titanBuild];
+    expect(blockOn(both, '2027-01-11')).toBeNull();
+    expect(currentBlock(both, '2027-01-11')).toBe(titanBuild);
+    expect(nextBlock(both, '2027-01-11')).toBe(later);
+    expect(blockOn(both, '2027-02-01')).toBe(later);
+  });
+
+  it('counts away sessions by the block that plans each day', () => {
+    // From Dec 7 the next block trains only on Wednesdays.
+    const wednesdays: Block = { ...next, sessions: [{ ...titanBuild.sessions[0], weekday: 3 }] };
+    const blockFor = (date: string) => blockOn([wednesdays, titanBuild], date);
+    // Fri Dec 4 under Titan Build, then Wed Dec 9 under the next block; Titan alone would count 3.
+    expect(sessionsBetween(blockFor, '2026-12-04', '2026-12-09')).toBe(2);
+  });
+
+  it('frames today with the next block when none has started', () => {
+    expect(currentBlock([next], '2026-11-30')).toBe(next);
   });
 });

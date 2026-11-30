@@ -36,7 +36,8 @@ const SessionScreen = () => {
   const [rest, setRest] = useState<{ setId: number; totalSec: number }>();
   const [saving, setSaving] = useState(false);
 
-  const plan = training?.block && date ? dayPlan(training.block, date, training.away) : undefined;
+  const block = training && date ? training.blockFor(date) : null;
+  const plan = training && block && date ? dayPlan(block, date, training.away) : undefined;
   const session = plan?.kind === 'session' ? plan.session : undefined;
   const exercise = session?.exercises[focus];
 

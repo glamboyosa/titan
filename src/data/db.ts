@@ -7,7 +7,7 @@ import type { ActivitySource } from '@/integrations/types';
 
 export const databaseName = 'titan.db';
 
-const schemaVersion = 2;
+const schemaVersion = 3;
 
 /**
  * Runs once per launch before any screen reads the database (SQLiteProvider `onInit`).
@@ -79,20 +79,28 @@ export const initializeDatabase = async (db: SQLiteDatabase) => {
         );
       `);
     }
+    if (row.user_version < 3) {
+      // Blocks now take over by date, so several can be scheduled at once and none is flagged active.
+      await db.execAsync(`
+        DROP INDEX blocks_one_active;
+        ALTER TABLE blocks DROP COLUMN active;
+      `);
+    }
     await db.execAsync(`PRAGMA user_version = ${schemaVersion}`);
   });
 };
 
-export const getActiveBlock = async (db: SQLiteDatabase): Promise<Block | null> => {
-  const row = await db.getFirstAsync<{ definition: string }>('SELECT definition FROM blocks WHERE active = 1');
-  return row ? (JSON.parse(row.definition) as Block) : null;
-};
-
-/** Every block, the active one first, so its exercises win in the volume catalog. */
+/** Every block, the most recently accepted first, so its exercises win in the volume catalog. */
 export const listBlocks = async (db: SQLiteDatabase) =>
-  (await db.getAllAsync<{ definition: string }>('SELECT definition FROM blocks ORDER BY active DESC')).map(
+  (await db.getAllAsync<{ definition: string }>('SELECT definition FROM blocks ORDER BY rowid DESC')).map(
     (row) => JSON.parse(row.definition) as Block,
   );
+
+/** Schedules a block. It takes over on its start date; see `blockOn`. */
+export const addBlock = (db: SQLiteDatabase, block: Block) =>
+  db.runAsync('INSERT INTO blocks (id, definition) VALUES (?, ?)', block.id, JSON.stringify(block));
+
+export const deleteBlock = (db: SQLiteDatabase, id: string) => db.runAsync('DELETE FROM blocks WHERE id = ?', id);
 
 export const listAway = (db: SQLiteDatabase) =>
   db.getAllAsync<Away>('SELECT id, start_date AS startDate, end_date AS endDate, note FROM away ORDER BY start_date');

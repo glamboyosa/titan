@@ -1,4 +1,4 @@
-import { addDays, dayPlan } from '@/data/schedule';
+import { addDays, blockOn, dayPlan } from '@/data/schedule';
 import type { Away, Block, ExerciseTemplate, LocalDate, LoggedRun, RunType } from '@/data/types';
 
 export type ExerciseInfo = Pick<ExerciseTemplate, 'loading' | 'measure' | 'muscleGroup'>;
@@ -146,12 +146,15 @@ const longestWeekStreak = (blocks: Block[], away: Away[], sessionDates: Set<Loca
     .flatMap((block) =>
       Array.from({ length: block.weeks }, (_week, index) => {
         const start = addDays(block.startDate, index * 7);
+        // A week another block took over is judged by that block's plan, once.
+        if (blockOn(blocks, start) !== block) return null;
         const days = Array.from({ length: 7 }, (_day, offset) => addDays(start, offset));
         const planned = days.filter((date) => dayPlan(block, date, away).kind === 'session').length;
         const done = days.filter((date) => sessionDates.has(date)).length;
         return { start, end: days[6], planned, done };
       }),
     )
+    .filter((week) => week !== null)
     .filter((week) => week.start.startsWith(year) && week.start <= today && week.planned > 0)
     .sort((a, b) => a.start.localeCompare(b.start));
 

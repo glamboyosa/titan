@@ -146,6 +146,8 @@ describe('initializeDatabase', () => {
   it('upgrades a version 1 database without losing evidence', async () => {
     const { db, sqlite } = openTestDatabase();
     sqlite.exec(`
+      CREATE TABLE blocks (id TEXT PRIMARY KEY NOT NULL, definition TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 0);
+      CREATE UNIQUE INDEX blocks_one_active ON blocks (active) WHERE active = 1;
       CREATE TABLE evidence (
         id INTEGER PRIMARY KEY NOT NULL,
         date TEXT NOT NULL,
@@ -163,7 +165,7 @@ describe('initializeDatabase', () => {
 
     await initializeDatabase(db);
 
-    expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 });
+    expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 });
     expect(sqlite.prepare('SELECT run_type, type_picked FROM evidence').all()).toEqual([
       { run_type: 'easy', type_picked: 0 },
     ]);
