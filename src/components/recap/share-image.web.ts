@@ -5,6 +5,6 @@ import type { View } from 'react-native';
 // leaves sharing out instead of adding that dependency.
 export const canShareImage = false;
 
-export const shareImage = async (_view: RefObject<ComponentRef<typeof View> | null>) => {
+export const shareImage = async (_view: RefObject<ComponentRef<typeof View> | null>, _onCaptured?: () => void) => {
   throw new Error('Sharing the recap as an image is only available on the phone');
 };

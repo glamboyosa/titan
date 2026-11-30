@@ -193,7 +193,9 @@ const PrRows = ({ prs }: { prs: PeriodRecap['prs'] }) => (
   </>
 );
 
-const DayCard = ({ loaded, period, today, away }: { loaded: LoadedRecap; period: Period; today: LocalDate; away: Away[] }) => {
+type DayCardProps = { loaded: LoadedRecap; period: Period; today: LocalDate; away: Away[]; sharing: boolean };
+
+const DayCard = ({ loaded, period, today, away, sharing }: DayCardProps) => {
   const { recap, day, comparedDay } = loaded;
   return (
     <>
@@ -205,7 +207,7 @@ const DayCard = ({ loaded, period, today, away }: { loaded: LoadedRecap; period:
           value={recap.volume > 0 && recap.volumeChange !== null ? signedKg(recap.volumeChange) : '—'}
         />
       </StatGrid>
-      {day && <DayDetail date={period.start} today={today} blocks={loaded.blocks} away={away} sets={day.sets} evidence={day.evidence} />}
+      {day && <DayDetail date={period.start} today={today} blocks={loaded.blocks} away={away} sets={day.sets} evidence={day.evidence} setsOnly={sharing} />}
       {recap.empty && (
         <EmptyPanel>
           {period.start > today
@@ -218,7 +220,7 @@ const DayCard = ({ loaded, period, today, away }: { loaded: LoadedRecap; period:
           <PrRows prs={recap.prs} />
         </Section>
       )}
-      {recap.steps.days > 0 && (
+      {!sharing && recap.steps.days > 0 && (
         <Section title="Steps">
           <Row name="Total" value={formatCount(recap.steps.total)} />
           <Rule />
@@ -327,6 +329,8 @@ const RecapScreen = () => {
   const [garmin, setGarmin] = useState(false);
   const [importing, setImporting] = useState<{ done: number; total: number } | null>(null);
   const [importNote, setImportNote] = useState<string>();
+  // While a day is being shared, its card drops everything but the weights and sets.
+  const [sharing, setSharing] = useState(false);
 
   const today = training?.today;
   const shownAnchor = anchor ?? today;
@@ -359,6 +363,18 @@ const RecapScreen = () => {
       setImportNote(`Couldn’t import: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       setImporting(null);
+    }
+  };
+
+  const share = async () => {
+    if (period?.kind !== 'day') return shareImage(card);
+    setSharing(true);
+    // Two frames: one for React to commit the trimmed card, one for it to be drawn.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    try {
+      await shareImage(card, () => setSharing(false));
+    } finally {
+      setSharing(false);
     }
   };
 
@@ -397,13 +413,13 @@ const RecapScreen = () => {
         {!loaded ? (
           <View style={{ minHeight: 240 }} />
         ) : period.kind === 'day' ? (
-          <DayCard loaded={loaded} period={period} today={today} away={training.away} />
+          <DayCard loaded={loaded} period={period} today={today} away={training.away} sharing={sharing} />
         ) : (
           <PeriodCard loaded={loaded} period={period} />
         )}
       </View>
 
-      {canShareImage && loaded && !loaded.recap.empty && <Button label="Share as image" onPress={() => shareImage(card)} />}
+      {canShareImage && loaded && !loaded.recap.empty && <Button label="Share as image" onPress={share} />}
 
       {garmin && kind === 'year' && (
         <View style={{ gap: space.sm }}>
