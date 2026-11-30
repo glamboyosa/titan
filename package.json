@@ -48,5 +48,6 @@
     "typecheck": "tsc --noEmit",
     "test": "jest"
   },
-  "private": true
+  "private": true,
+  "packageManager": "pnpm@10.17.1"
 }
