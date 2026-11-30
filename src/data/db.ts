@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { titanBuild } from '@/data/titan-build';
-import type { Away, Block, Evidence, LocalDate, LoggedRun, RunType } from '@/data/types';
+import type { Away, Block, Evidence, EvidenceKind, LocalDate, LoggedRun, RunType } from '@/data/types';
 import type { RecapEvidence, VolumeSet } from '@/data/volume';
 import type { ActivitySource } from '@/integrations/types';
 
@@ -255,6 +255,21 @@ export const upsertEvidence = (db: SQLiteDatabase, evidence: Evidence) =>
     evidence.externalId,
     evidence.durationMin,
     evidence.distanceKm,
+  );
+
+/** Logged sets per day, for attendance. Counting in SQL keeps a whole block's history cheap to load. */
+export const listSetCountsBetween = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>
+  db.getAllAsync<{ date: LocalDate; count: number }>(
+    'SELECT date, COUNT(*) AS count FROM set_logs WHERE date BETWEEN ? AND ? GROUP BY date',
+    from,
+    to,
+  );
+
+export const listEvidenceKindsBetween = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>
+  db.getAllAsync<{ date: LocalDate; kind: EvidenceKind }>(
+    'SELECT DISTINCT date, kind FROM evidence WHERE date BETWEEN ? AND ?',
+    from,
+    to,
   );
 
 export const listEvidenceBetween = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>

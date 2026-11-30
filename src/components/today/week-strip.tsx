@@ -1,9 +1,11 @@
 import { View } from 'react-native';
 
+import { DayMarks } from '@/components/ui/day-marks';
 import { Hatch } from '@/components/ui/hatch';
 import { PressScale } from '@/components/ui/press-scale';
 import { Text } from '@/components/ui/text';
 import { addDays, dayOfMonth, dayPlan, formatDay, formatRange, startOfWeek, weekdayName } from '@/data/schedule';
+import { attendanceWords, dayAttendance, pendingAttendance, type DayProof } from '@/data/attendance';
 import type { Away, Block, LocalDate } from '@/data/types';
 import { useTheme } from '@/theme/theme-provider';
 import { border, minTouch, space } from '@/theme/tokens';
@@ -14,12 +16,14 @@ type Props = {
   weekStart: LocalDate;
   today: LocalDate;
   selected: LocalDate;
+  /** Undefined while loading: past days then show as planned rather than missed. */
+  proof: Map<LocalDate, DayProof> | undefined;
   onSelect: (date: LocalDate) => void;
   onShiftWeek: (weeks: number) => void;
 };
 
 /** Seven-day strip for the selected week. Session days carry a square; away days are hatched. */
-export const WeekStrip = ({ block, away, weekStart, today, selected, onSelect, onShiftWeek }: Props) => {
+export const WeekStrip = ({ block, away, weekStart, today, selected, onSelect, onShiftWeek, proof }: Props) => {
   const { colors } = useTheme();
   const days = Array.from({ length: 7 }, (_, index) => addDays(weekStart, index));
   const weekPlan = dayPlan(block, weekStart, []);
@@ -51,6 +55,7 @@ export const WeekStrip = ({ block, away, weekStart, today, selected, onSelect, o
       <View style={{ flexDirection: 'row', borderTopWidth: border.heavy, borderBottomWidth: border.hairline, borderColor: colors.ink }}>
         {days.map((date) => {
           const plan = dayPlan(block, date, away);
+          const attendance = proof ? dayAttendance(plan, date, today, proof.get(date)) : pendingAttendance(plan);
           const isSelected = date === selected;
           return (
             <PressScale
@@ -62,6 +67,7 @@ export const WeekStrip = ({ block, away, weekStart, today, selected, onSelect, o
                 date === today && 'today',
                 plan.kind === 'session' && plan.session.title,
                 plan.kind === 'away' && 'away',
+                attendanceWords(attendance),
               ]
                 .filter(Boolean)
                 .join(', ')}
@@ -80,11 +86,7 @@ export const WeekStrip = ({ block, away, weekStart, today, selected, onSelect, o
               <Text variant="display" size="sm" tone={date < today && !isSelected ? 'muted' : 'ink'}>
                 {dayOfMonth(date)}
               </Text>
-              <View style={{ height: 8, flexDirection: 'row', gap: 3 }}>
-                {plan.kind === 'session' && (
-                  <View style={{ width: 8, height: 8, borderWidth: 1.5, borderColor: colors.accent }} />
-                )}
-              </View>
+              <DayMarks attendance={attendance} />
               {date === today && (
                 <View style={{ position: 'absolute', bottom: 0, left: space.sm, right: space.sm, height: border.heavy * 2, backgroundColor: colors.accent }} />
               )}
