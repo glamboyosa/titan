@@ -1,0 +1,45 @@
+import type { DayPlan } from '@/data/schedule';
+import type { EvidenceKind, LocalDate } from '@/data/types';
+
+/**
+ * What happened on a day, strongest proof first:
+ * - `trained`: sets were logged, or a watch or Strava recorded a strength session
+ * - `visited`: the gym recorded a check-in, but no session was logged
+ * - `missed`: a planned session day in the past with no proof at all
+ * - `planned`: a session day today or in the future, nothing yet
+ * - `none`: no session planned and nothing recorded (rest, away, outside the block)
+ */
+export type StrengthStatus = 'trained' | 'visited' | 'missed' | 'planned' | 'none';
+
+export type DayAttendance = { strength: StrengthStatus; ran: boolean };
+
+export type DayProof = { setCount: number; evidence: EvidenceKind[] };
+
+const noProof: DayProof = { setCount: 0, evidence: [] };
+
+export const dayAttendance = (plan: DayPlan, date: LocalDate, today: LocalDate, proof: DayProof = noProof): DayAttendance => {
+  const ran = proof.evidence.includes('run');
+  // Training on a rest or away day still counts; it just wasn't asked for.
+  if (proof.setCount > 0 || proof.evidence.includes('strength')) return { strength: 'trained', ran };
+  if (proof.evidence.includes('visit')) return { strength: 'visited', ran };
+  if (plan.kind !== 'session') return { strength: 'none', ran };
+  return { strength: date < today ? 'missed' : 'planned', ran };
+};
+
+/** Groups sets and evidence rows by date, for looking up one day's proof at a time. */
+export const proofByDate = (
+  sets: { date: LocalDate }[],
+  evidence: { date: LocalDate; kind: EvidenceKind }[],
+): Map<LocalDate, DayProof> => {
+  const byDate = new Map<LocalDate, DayProof>();
+  const entry = (date: LocalDate) => {
+    const existing = byDate.get(date);
+    if (existing) return existing;
+    const created: DayProof = { setCount: 0, evidence: [] };
+    byDate.set(date, created);
+    return created;
+  };
+  for (const set of sets) entry(set.date).setCount += 1;
+  for (const row of evidence) entry(row.date).evidence.push(row.kind);
+  return byDate;
+};

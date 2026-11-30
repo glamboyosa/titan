@@ -1,8 +1,9 @@
 import * as Haptics from 'expo-haptics';
 import { useState, type ReactNode } from 'react';
-import { Platform, RefreshControl, View } from 'react-native';
-import Animated, { runOnJS, useAnimatedScrollHandler, useSharedValue } from 'react-native-reanimated';
+import { AccessibilityInfo, Platform, RefreshControl, View } from 'react-native';
+import Animated, { useAnimatedScrollHandler, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
 
 import { Rule } from '@/components/ui/rule';
 import { ShimmerTitle } from '@/components/ui/shimmer-title';
@@ -10,23 +11,21 @@ import { Text } from '@/components/ui/text';
 import { useTheme } from '@/theme/theme-provider';
 import { space } from '@/theme/tokens';
 
-/** How far a pull travels before releasing syncs, matching where iOS's own refresh control fires. */
-const releaseDistance = 80;
-
-type Pull = 'idle' | 'pulling' | 'release';
-
-const pullLabels: Record<Exclude<Pull, 'idle'>, string> = { pulling: 'Pull to sync', release: 'Release to sync' };
-
-const tap = () => {
-  if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-};
+/**
+ * The pull distance over which the title's letters fill in. iOS fires its refresh control at its own
+ * threshold, mid-pull, so the letters show progress rather than promising an exact release point.
+ */
+const fillDistance = 80;
 
 type Props = {
   eyebrow?: string;
   title: string;
   subtitle?: string;
-  /** Turns on pull-to-sync: the title's letters track the pull and shimmer while this runs. */
-  onRefresh?: () => Promise<void>;
+  /**
+   * Turns on pull-to-sync: the title's letters track the pull and shimmer while this runs.
+   * Resolves `false` when part of the sync failed, which plays a warning haptic instead of success.
+   */
+  onRefresh?: () => Promise<boolean>;
   children?: ReactNode;
 };
 
@@ -34,35 +33,48 @@ type Props = {
 export const Screen = ({ eyebrow, title, subtitle, onRefresh, children }: Props) => {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const [pull, setPull] = useState<Pull>('idle');
+  const [pulling, setPulling] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const progress = useSharedValue(0);
-  const phase = useSharedValue<Pull>('idle');
+  const dragging = useSharedValue(false);
+  const shownPulling = useSharedValue(false);
 
-  // iOS reports a pull as negative scroll offset; Android doesn't overscroll, so it skips straight to syncing.
-  const onScroll = useAnimatedScrollHandler((event) => {
-    const next = Math.max(0, -event.contentOffset.y) / releaseDistance;
-    progress.set(next);
-    const nextPhase: Pull = next >= 1 ? 'release' : next > 0.1 ? 'pulling' : 'idle';
-    if (nextPhase === phase.get()) return;
-    phase.set(nextPhase);
-    runOnJS(setPull)(nextPhase);
-    if (nextPhase === 'release') runOnJS(tap)();
+  // iOS reports a pull as negative scroll offset while the finger is down. A fling that rubber-bands
+  // past the top isn't a pull, so only drags count. Android doesn't overscroll and goes straight to syncing.
+  const onScroll = useAnimatedScrollHandler({
+    onBeginDrag: () => {
+      dragging.set(true);
+    },
+    onEndDrag: () => {
+      dragging.set(false);
+    },
+    onScroll: (event) => {
+      const next = dragging.get() ? Math.max(0, -event.contentOffset.y) / fillDistance : 0;
+      progress.set(next);
+      const isPulling = next > 0.1;
+      if (isPulling === shownPulling.get()) return;
+      shownPulling.set(isPulling);
+      scheduleOnRN(setPulling, isPulling);
+    },
   });
 
   const refresh = async () => {
     if (!onRefresh) return;
-    if (Platform.OS === 'android') tap();
+    // iOS plays its own haptic when the refresh control fires; Android doesn't, so it gets one here.
+    if (Platform.OS === 'android') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setSyncing(true);
     try {
-      await onRefresh();
-      if (Platform.OS !== 'web') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      const ok = await onRefresh();
+      if (Platform.OS !== 'web') {
+        Haptics.notificationAsync(ok ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning);
+      }
+      AccessibilityInfo.announceForAccessibility(ok ? 'Synced' : 'Sync finished with errors');
     } finally {
       setSyncing(false);
     }
   };
 
-  const label = syncing ? 'Syncing…' : onRefresh && pull !== 'idle' ? pullLabels[pull] : eyebrow;
+  const label = syncing ? 'Syncing…' : onRefresh && pulling ? 'Pull to sync' : eyebrow;
 
   return (
     <View style={{ flex: 1 }}>
@@ -85,7 +97,7 @@ export const Screen = ({ eyebrow, title, subtitle, onRefresh, children }: Props)
           gap: space.lg,
         }}>
         {/* The eyebrow keeps its line while data loads, so the title never jumps down. */}
-        <Text variant="label" tone={syncing || pull !== 'idle' ? 'ink' : 'muted'} style={{ minHeight: 16 }}>
+        <Text variant="label" tone={syncing || pulling ? 'ink' : 'muted'} style={{ minHeight: 16 }}>
           {label}
         </Text>
         <View style={{ marginTop: -space.sm, gap: space.xs }}>

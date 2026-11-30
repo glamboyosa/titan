@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { Screen } from '@/components/screen';
@@ -13,8 +13,9 @@ import { listRuns, setRunType, tickRun } from '@/data/db';
 import { runsLeft } from '@/data/runs';
 import { addDays, dayPlan, formatDay, startOfWeek } from '@/data/schedule';
 import type { LocalDate, LoggedRun, RunType } from '@/data/types';
+import { useProof } from '@/hooks/use-proof';
+import { useSync } from '@/hooks/use-sync';
 import { useTraining } from '@/hooks/use-training';
-import { syncActivities } from '@/integrations/sync';
 import type { ActivitySource } from '@/integrations/types';
 
 const sourceNames: Record<ActivitySource, string> = { strava: 'Strava', garmin: 'Garmin', gymmaster: 'GymMaster' };
@@ -24,8 +25,7 @@ const TodayScreen = () => {
   const { training } = useTraining();
   const [selected, setSelected] = useState<LocalDate>();
   const [runs, setRuns] = useState<LoggedRun[]>();
-  const [syncFailed, setSyncFailed] = useState<ActivitySource[]>([]);
-  const syncing = useRef<Promise<void> | null>(null);
+  const { sync, failed: syncFailed } = useSync();
 
   const block = training?.block;
   const today = training?.today;
@@ -33,27 +33,24 @@ const TodayScreen = () => {
   const weekStart = day && startOfWeek(day);
   // Runs are a weekly target, so the card always tracks the current week, whichever day is selected.
   const thisWeek = today && startOfWeek(today);
+  const { proof, reload: reloadProof } = useProof(weekStart, weekStart ? addDays(weekStart, 6) : undefined);
 
-  const loadRuns = useCallback(async () => {
-    if (thisWeek) setRuns(await listRuns(db, thisWeek, addDays(thisWeek, 6)));
-  }, [db, thisWeek]);
+  const loadRuns = useCallback(
+    () => (thisWeek ? listRuns(db, thisWeek, addDays(thisWeek, 6)).then(setRuns) : Promise.resolve()),
+    [db, thisWeek],
+  );
 
   useEffect(() => {
     if (!thisWeek) return;
     listRuns(db, thisWeek, addDays(thisWeek, 6)).then(setRuns);
   }, [db, thisWeek]);
 
-  // Opening the app and pulling to refresh can overlap; they share one sync rather than racing.
-  const sync = useCallback(() => {
-    syncing.current ??= syncActivities(db)
-      .then(({ failed }) => setSyncFailed(failed))
-      .finally(() => {
-        syncing.current = null;
-      });
-    return syncing.current;
-  }, [db]);
-
-  const syncRuns = useCallback(() => sync().then(loadRuns), [sync, loadRuns]);
+  /** Syncs, reloads runs, and reports whether every connected source synced. */
+  const syncRuns = useCallback(
+    () =>
+      sync().then((failed) => Promise.all([loadRuns(), reloadProof()]).then(() => failed.length === 0)),
+    [sync, loadRuns, reloadProof],
+  );
 
   useEffect(() => {
     if (!thisWeek) return;
@@ -66,10 +63,10 @@ const TodayScreen = () => {
 
   const writeRuns = async (write: Promise<unknown>) => {
     await write;
-    await loadRuns();
+    await Promise.all([loadRuns(), reloadProof()]);
   };
 
-  if (!training || !block || !today || !day || !weekStart) return <Screen title="Today" subtitle="" />;
+  if (!training || !block || !today || !day || !weekStart) return <Screen title="Today" subtitle="" onRefresh={syncRuns} />;
 
   const todayPlan = dayPlan(block, today, training.away);
   // Blocks start on Mondays, so one block plans the whole week on screen.
@@ -90,6 +87,7 @@ const TodayScreen = () => {
         selected={day}
         onSelect={setSelected}
         onShiftWeek={(weeks) => setSelected(addDays(weekStart, weeks * 7))}
+        proof={proof}
       />
       <DayCard
         key={day}

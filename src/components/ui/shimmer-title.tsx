@@ -65,7 +65,7 @@ export const ShimmerTitle = ({ title, pull, syncing }: Props) => {
     return () => cancelAnimation(sweep);
   }, [syncing, reducedMotion, sweep]);
 
-  const letters = [...title.toUpperCase()];
+  const letters = [...title];
   return (
     <View accessible accessibilityRole="header" accessibilityLabel={title} style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
       {letters.map((letter, index) => (

@@ -1,9 +1,11 @@
 import { View } from 'react-native';
 
+import { DayMarks } from '@/components/ui/day-marks';
 import { Hatch } from '@/components/ui/hatch';
 import { PressScale } from '@/components/ui/press-scale';
 import { Text } from '@/components/ui/text';
 import { addDays, dayOfMonth, dayPlan, formatDay } from '@/data/schedule';
+import { dayAttendance, type DayProof } from '@/data/attendance';
 import type { Away, Block, LocalDate } from '@/data/types';
 import { useTheme } from '@/theme/theme-provider';
 import { border, space } from '@/theme/tokens';
@@ -15,13 +17,14 @@ type Props = {
   block: Block;
   away: Away[];
   today: LocalDate;
+  proof: Map<LocalDate, DayProof>;
   /** Days picked while adding away dates; tapping a day only does something while this is set. */
   picking?: { start?: LocalDate; end?: LocalDate };
   onPickDay: (date: LocalDate) => void;
 };
 
 /** Every week of the block as a row. Deload weeks and away days are hatched. */
-export const BlockCalendar = ({ block, away, today, picking, onPickDay }: Props) => {
+export const BlockCalendar = ({ block, away, today, proof, picking, onPickDay }: Props) => {
   const { colors } = useTheme();
   const picked = (date: LocalDate) =>
     picking?.start !== undefined && date >= picking.start && date <= (picking.end ?? picking.start);
@@ -86,9 +89,7 @@ export const BlockCalendar = ({ block, away, today, picking, onPickDay }: Props)
                     {dayOfMonth(date)}
                   </Text>
                   <View style={{ height: 7 }}>
-                    {plan.kind === 'session' && (
-                      <View style={{ width: 7, height: 7, borderWidth: 1.5, borderColor: isPicked ? colors.paper : colors.accent }} />
-                    )}
+                    <DayMarks attendance={dayAttendance(plan, date, today, proof.get(date))} size={7} inverted={isPicked} />
                   </View>
                   {isToday && (
                     <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderWidth: border.heavy, borderColor: colors.ink }} />

@@ -6,25 +6,42 @@ import { Alert, Platform, TextInput, View } from 'react-native';
 import { BlockCalendar } from '@/components/plan/block-calendar';
 import { Screen } from '@/components/screen';
 import { Button } from '@/components/ui/button';
+import { DayMarks } from '@/components/ui/day-marks';
 import { Hatch } from '@/components/ui/hatch';
 import { Marker } from '@/components/ui/marker';
 import { PressScale } from '@/components/ui/press-scale';
 import { Rule } from '@/components/ui/rule';
 import { Text } from '@/components/ui/text';
+import type { DayAttendance } from '@/data/attendance';
 import { addAway, deleteAway, deleteBlock } from '@/data/db';
 import { blockEnd, dayPlan, daysBetween, formatDay, formatRange, sessionsBetween, weekdayName } from '@/data/schedule';
 import type { LocalDate } from '@/data/types';
+import { useProof } from '@/hooks/use-proof';
+import { useSync } from '@/hooks/use-sync';
 import { useTraining } from '@/hooks/use-training';
 import { useTheme } from '@/theme/theme-provider';
 import { border, fonts, minTouch, space } from '@/theme/tokens';
 
+const legendMarks: [string, DayAttendance][] = [
+  ['Planned', { strength: 'planned', ran: false }],
+  ['Done', { strength: 'trained', ran: false }],
+  ['Gym, no log', { strength: 'visited', ran: false }],
+  ['Missed', { strength: 'missed', ran: false }],
+];
+
 const Legend = () => {
   const { colors } = useTheme();
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.lg }}>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: space.lg, rowGap: space.sm }}>
+      {legendMarks.map(([label, attendance]) => (
+        <View key={label} style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+          <DayMarks attendance={attendance} size={10} />
+          <Text variant="label">{label}</Text>
+        </View>
+      ))}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
-        <Marker kind="strength" />
-        <Text variant="label">Strength</Text>
+        <Marker kind="run" />
+        <Text variant="label">Run</Text>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
         <View style={{ width: 22, height: 12, borderWidth: border.hairline, borderColor: colors.rule }}>
@@ -71,8 +88,12 @@ const PlanScreen = () => {
   const [note, setNote] = useState('');
   const [noteFocused, setNoteFocused] = useState(false);
   const [saving, setSaving] = useState(false);
+  const { sync } = useSync();
+  const shown = training?.block;
+  const { proof, reload: reloadProof } = useProof(shown?.startDate, shown ? blockEnd(shown) : undefined);
+  const refresh = () => sync().then((failed) => reloadProof().then(() => failed.length === 0));
 
-  if (!training?.block) return <Screen title="Plan" subtitle="" />;
+  if (!training?.block) return <Screen title="Plan" subtitle="" onRefresh={refresh} />;
   const { block: current, upcoming, blockFor, away, today } = training;
   // The calendar stops where the next block takes over; blocks start on Mondays, so whole weeks.
   const handover = upcoming.find((next) => next !== current && next.startDate <= blockEnd(current))?.startDate;
@@ -101,9 +122,10 @@ const PlanScreen = () => {
     <Screen
       eyebrow={todayPlan.kind === 'outside' ? undefined : `Week ${todayPlan.week} of ${block.weeks}`}
       title="Plan"
+      onRefresh={refresh}
       subtitle={block.name}>
       <Legend />
-      <BlockCalendar block={block} away={away} today={today} picking={picking} onPickDay={pickDay} />
+      <BlockCalendar block={block} away={away} today={today} proof={proof} picking={picking} onPickDay={pickDay} />
 
       {upcoming.length > 0 && (
         <View style={{ gap: space.sm }}>

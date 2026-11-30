@@ -1,9 +1,11 @@
 import { View } from 'react-native';
 
+import { DayMarks } from '@/components/ui/day-marks';
 import { Hatch } from '@/components/ui/hatch';
 import { PressScale } from '@/components/ui/press-scale';
 import { Text } from '@/components/ui/text';
 import { addDays, dayOfMonth, dayPlan, formatDay, formatRange, startOfWeek, weekdayName } from '@/data/schedule';
+import { dayAttendance, type DayProof } from '@/data/attendance';
 import type { Away, Block, LocalDate } from '@/data/types';
 import { useTheme } from '@/theme/theme-provider';
 import { border, minTouch, space } from '@/theme/tokens';
@@ -14,12 +16,13 @@ type Props = {
   weekStart: LocalDate;
   today: LocalDate;
   selected: LocalDate;
+  proof: Map<LocalDate, DayProof>;
   onSelect: (date: LocalDate) => void;
   onShiftWeek: (weeks: number) => void;
 };
 
 /** Seven-day strip for the selected week. Session days carry a square; away days are hatched. */
-export const WeekStrip = ({ block, away, weekStart, today, selected, onSelect, onShiftWeek }: Props) => {
+export const WeekStrip = ({ block, away, weekStart, today, selected, onSelect, onShiftWeek, proof }: Props) => {
   const { colors } = useTheme();
   const days = Array.from({ length: 7 }, (_, index) => addDays(weekStart, index));
   const weekPlan = dayPlan(block, weekStart, []);
@@ -80,11 +83,7 @@ export const WeekStrip = ({ block, away, weekStart, today, selected, onSelect, o
               <Text variant="display" size="sm" tone={date < today && !isSelected ? 'muted' : 'ink'}>
                 {dayOfMonth(date)}
               </Text>
-              <View style={{ height: 8, flexDirection: 'row', gap: 3 }}>
-                {plan.kind === 'session' && (
-                  <View style={{ width: 8, height: 8, borderWidth: 1.5, borderColor: colors.accent }} />
-                )}
-              </View>
+              <DayMarks attendance={dayAttendance(plan, date, today, proof.get(date))} />
               {date === today && (
                 <View style={{ position: 'absolute', bottom: 0, left: space.sm, right: space.sm, height: border.heavy * 2, backgroundColor: colors.accent }} />
               )}
