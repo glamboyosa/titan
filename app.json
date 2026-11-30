@@ -37,6 +37,12 @@
       "typedRoutes": true,
       "reactCompiler": true
     },
-    "backgroundColor": "#f8f5f1"
+    "backgroundColor": "#f8f5f1",
+    "extra": {
+      "eas": {
+        "projectId": "23fbd095-5fd0-4ecd-9239-ad6e185a784c"
+      }
+    },
+    "owner": "glamboyosa"
   }
 }
