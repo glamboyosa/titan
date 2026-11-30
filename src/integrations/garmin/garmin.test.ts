@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import {
   connectGarmin,
   fetchSince,
+  fetchSteps,
   findGarminTicket,
   garminKindFor,
   garminStatus,
@@ -10,6 +11,7 @@ import {
 } from '@/integrations/garmin';
 import { deleteItemAsync, getItemAsync, setItemAsync } from '@/integrations/secure-storage';
 import { fakeResponse, mockFetch, secondsFromNow } from '@/integrations/test-utils';
+import { toLocalDateString } from '@/integrations/types';
 
 jest.mock('@/integrations/sync-log', () => ({ logSync: jest.fn() }));
 
@@ -207,5 +209,29 @@ describe('normalizeGarminActivity', () => {
       durationMin: 31,
       distanceKm: 5.2,
     });
+  });
+});
+
+describe('Garmin fetchSteps', () => {
+  const today = toLocalDateString(new Date());
+
+  it('takes today’s steps from the live daily summary, not the lagging history', async () => {
+    await storeToken(secondsFromNow(86400));
+    const fetchMock = mockFetch()
+      .mockResolvedValueOnce(fakeResponse([{ calendarDate: today, totalSteps: 76, stepGoal: 8000 }]))
+      .mockResolvedValueOnce(fakeResponse({ displayName: 'test-runner' }))
+      .mockResolvedValueOnce(fakeResponse({ totalSteps: 6412, dailyStepGoal: 8000 }));
+
+    expect(await fetchSteps(new Date())).toEqual([{ date: today, steps: 6412, goal: 8000 }]);
+    expect(fetchMock.mock.calls[2][0]).toContain(`/usersummary-service/usersummary/daily/test-runner?calendarDate=${today}`);
+  });
+
+  it('keeps the history’s figure when the live summary fails', async () => {
+    await storeToken(secondsFromNow(86400));
+    mockFetch()
+      .mockResolvedValueOnce(fakeResponse([{ calendarDate: today, totalSteps: 76, stepGoal: 8000 }]))
+      .mockResolvedValueOnce(fakeResponse({}, { status: 403 }));
+
+    expect(await fetchSteps(new Date())).toEqual([{ date: today, steps: 76, goal: 8000 }]);
   });
 });

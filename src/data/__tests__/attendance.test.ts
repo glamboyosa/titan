@@ -1,4 +1,4 @@
-import { attendanceWords, dayAttendance, isWeekOnPlan, pendingAttendance, proofByDate, type DayProof } from '@/data/attendance';
+import { attendanceWords, dayAttendance, isWeekOnPlan, pendingAttendance, proofByDate, sessionDone, type DayProof } from '@/data/attendance';
 import { addDays, dayPlan } from '@/data/schedule';
 import { titanBuild } from '@/data/titan-build';
 
@@ -120,5 +120,23 @@ describe('isWeekOnPlan', () => {
     expect(isWeekOnPlan(swapped)).toBe(true);
     const visitOnly = week((_date, planned) => (planned ? { setCount: 0, evidence: ['visit'] } : undefined));
     expect(isWeekOnPlan(visitOnly)).toBe(false);
+  });
+});
+
+describe('sessionDone', () => {
+  // Monday of week 3: Chest + Triceps, 13 planned sets.
+  const monday = plan('2026-11-30');
+
+  it('stays open while sets are still to log, so a session can be picked up again', () => {
+    expect(sessionDone(monday, 0)).toBe(false);
+    expect(sessionDone(monday, 12)).toBe(false);
+  });
+
+  it('is done once every planned set is logged in Titan', () => {
+    expect(sessionDone(monday, 13)).toBe(true);
+  });
+
+  it('never applies to a rest day', () => {
+    expect(sessionDone(plan('2026-12-02'), 20)).toBe(false);
   });
 });

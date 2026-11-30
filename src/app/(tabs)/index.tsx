@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useState } from 'react';
 import { AppState, View } from 'react-native';
@@ -10,7 +10,8 @@ import { WeekStrip } from '@/components/today/week-strip';
 import { Button } from '@/components/ui/button';
 import { Rule } from '@/components/ui/rule';
 import { Text } from '@/components/ui/text';
-import { listRuns, listStepsBetween, setRunType, tickRun } from '@/data/db';
+import { sessionDone } from '@/data/attendance';
+import { countTitanSetsOn, listRuns, listStepsBetween, setRunType, tickRun } from '@/data/db';
 import { formatCount } from '@/data/format';
 import { runsLeft } from '@/data/runs';
 import { addDays, dayPlan, formatDay, startOfWeek } from '@/data/schedule';
@@ -20,6 +21,8 @@ import { onSynced, useSync } from '@/hooks/use-sync';
 import { useTraining } from '@/hooks/use-training';
 import type { ActivitySource } from '@/integrations/types';
 
+const syncEveryMs = 5 * 60 * 1000;
+
 const sourceNames: Record<ActivitySource, string> = { strava: 'Strava', garmin: 'Garmin', gymmaster: 'GymMaster' };
 
 const TodayScreen = () => {
@@ -28,6 +31,7 @@ const TodayScreen = () => {
   const [selected, setSelected] = useState<LocalDate>();
   const [runs, setRuns] = useState<LoggedRun[]>();
   const [steps, setSteps] = useState<DailySteps | null>(null);
+  const [titanSets, setTitanSets] = useState<{ day: LocalDate; count: number }>();
   const { sync, failed: syncFailed } = useSync();
 
   const block = training?.block;
@@ -58,6 +62,13 @@ const TodayScreen = () => {
     loadSteps();
   }, [loadSteps]);
 
+  // Re-read on focus too: coming back from a session is when the count changes.
+  useFocusEffect(
+    useCallback(() => {
+      if (day) countTitanSetsOn(db, day).then((count) => setTitanSets({ day, count }));
+    }, [db, day]),
+  );
+
   // Runs and steps reload after any sync, whichever screen started it; the week's marks do the same in useProof.
   useEffect(() => onSynced(() => loadRuns()), [loadRuns]);
   useEffect(() => onSynced(() => loadSteps()), [loadSteps]);
@@ -65,13 +76,20 @@ const TodayScreen = () => {
   /** Pull-to-sync: reports whether every connected source synced. */
   const refresh = useCallback(() => sync().then((failed) => failed.length === 0), [sync]);
 
-  // Sync when the app opens and each time it returns to the foreground, not when the user browses weeks.
+  // Sync when the app opens, each time it returns to the foreground, and every few minutes while it's
+  // open, so steps keep up during a walk. Not when the user browses weeks.
   useEffect(() => {
     sync();
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') sync();
     });
-    return () => subscription.remove();
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') sync();
+    }, syncEveryMs);
+    return () => {
+      subscription.remove();
+      clearInterval(timer);
+    };
   }, [sync]);
 
   const writeRuns = async (write: Promise<unknown>) => {
@@ -108,6 +126,8 @@ const TodayScreen = () => {
         plan={dayPlan(weekBlock, day, training.away)}
         dateLabel={day === today ? 'Today' : formatDay(day)}
         onStart={day <= today ? () => router.push({ pathname: '/session/[date]', params: { date: day } }) : undefined}
+        // A count still loading, or for another day, never shows a session as done.
+        done={titanSets?.day === day && sessionDone(dayPlan(weekBlock, day, training.away), titanSets.count)}
         onSeeDay={day <= today ? () => router.push({ pathname: '/recap', params: { period: 'day', date: day } }) : undefined}
       />
 

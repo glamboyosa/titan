@@ -17,8 +17,18 @@ const subscribe = (listener: () => void) => {
   };
 };
 
-/** Calls `listener` after every finished sync. Returns the unsubscribe function. */
+/** Calls `listener` after every finished sync or import. Returns the unsubscribe function. */
 export const onSynced = subscribe;
+
+/** Resolves once any running sync has finished, for writes that must not overlap one. */
+export const syncSettled = async () => {
+  if (inFlight) await inFlight;
+};
+
+/** Tells every screen the history changed outside a sync, such as after an import. */
+export const notifyHistoryChanged = () => {
+  for (const listener of listeners) listener();
+};
 
 export const useSync = () => {
   const db = useSQLiteContext();
@@ -31,7 +41,7 @@ export const useSync = () => {
       .catch((): ActivitySource[] => ['strava', 'garmin', 'gymmaster'])
       .then((result) => {
         failed = result;
-        for (const listener of listeners) listener();
+        notifyHistoryChanged();
         return result;
       })
       .finally(() => {
@@ -40,5 +50,11 @@ export const useSync = () => {
     return inFlight;
   }, [db]);
 
-  return { sync, failed: failedSources };
+  /** A sync that starts after any running one, so it sees logins stored since that one began. */
+  const syncFresh = useCallback(async () => {
+    await syncSettled();
+    return sync();
+  }, [sync]);
+
+  return { sync, syncFresh, failed: failedSources };
 };

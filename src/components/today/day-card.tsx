@@ -19,12 +19,14 @@ type Props = {
   dateLabel: string;
   /** Shown on session days that can be logged: today and earlier, never the future. */
   onStart?: () => void;
+  /** The session is finished, so it can't be started again. */
+  done?: boolean;
   /** Opens the day's recap; only days that have started have one. */
   onSeeDay?: () => void;
 };
 
 /** What the selected day asks for: the session, a rest day, an away day or nothing at all. */
-export const DayCard = ({ plan, dateLabel, onStart, onSeeDay }: Props) => {
+export const DayCard = ({ plan, dateLabel, onStart, done = false, onSeeDay }: Props) => {
   const { colors } = useTheme();
 
   const content = (() => {
@@ -70,7 +72,11 @@ export const DayCard = ({ plan, dateLabel, onStart, onSeeDay }: Props) => {
         <Rule />
         {onStart && (
           <View style={{ marginTop: space.sm }}>
-            <Button label={`Start ${plan.session.title}`} forward onPress={onStart} />
+            {done ? (
+              <Button label={`${plan.session.title} done`} disabled onPress={onStart} />
+            ) : (
+              <Button label={`Start ${plan.session.title}`} forward onPress={onStart} />
+            )}
           </View>
         )}
       </View>

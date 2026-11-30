@@ -62,6 +62,8 @@ export const openTestDatabase = () => {
         throw error;
       }
     },
+    // One connection in tests, so the exclusive transaction hands the task the same database.
+    withExclusiveTransactionAsync: async (task: (txn: unknown) => Promise<void>) => db.withTransactionAsync(() => task(db)),
   };
   return { db: db as unknown as SQLiteDatabase, sqlite };
 };

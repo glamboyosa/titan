@@ -1,3 +1,4 @@
+import { plannedSets } from '@/data/progression';
 import type { DayPlan } from '@/data/schedule';
 import type { EvidenceKind, LocalDate } from '@/data/types';
 
@@ -24,6 +25,17 @@ export const dayAttendance = (plan: DayPlan, date: LocalDate, today: LocalDate, 
   if (proof.evidence.includes('visit')) return { strength: 'visited', ran };
   if (plan.kind !== 'session') return { strength: 'none', ran };
   return { strength: date < today ? 'missed' : 'planned', ran };
+};
+
+/**
+ * Whether the day's session is finished: every planned set is logged in Titan. A watch's strength
+ * session doesn't count, since it often syncs before the sets are typed in, and sets logged and
+ * the app closed mid-session leave it open to pick up again.
+ */
+export const sessionDone = (plan: DayPlan, titanSets: number) => {
+  if (plan.kind !== 'session') return false;
+  const planned = plan.session.exercises.reduce((total, exercise) => total + plannedSets(exercise, plan.phase), 0);
+  return titanSets >= planned;
 };
 
 /** Before a day's proof has loaded: never "missed", just what the plan asks for. */

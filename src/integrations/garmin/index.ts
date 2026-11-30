@@ -242,6 +242,36 @@ export const fetchSteps = async (since: Date): Promise<DailySteps[]> => {
       days.push({ date: day.calendarDate, steps: day.totalSteps, goal: day.stepGoal ?? null });
     }
   }
-  logSync('garmin', `fetched ${days.length} days of steps`);
-  return days;
+  const live = await fetchTodaySteps(today);
+  const stored = days.find((day) => day.date === today);
+  logSync('garmin', `fetched ${days.length} days of steps; today ${stored?.steps ?? 'none'} in history, ${live?.steps ?? 'none'} live`);
+  if (!live) return days;
+  return [...days.filter((day) => day.date !== today), { ...live, goal: live.goal ?? stored?.goal ?? null }];
+};
+
+type GarminDaySummary = { totalSteps?: number | null; dailyStepGoal?: number | null };
+
+/**
+ * Today's running total from the daily summary the Connect app shows. The daily steps history
+ * only settles after the day ends, so its figure for today can lag far behind. The summary path
+ * needs the account's display name (python-garminconnect's get_user_summary does the same). A
+ * failure here keeps the history's figure rather than failing the steps sync.
+ */
+const fetchTodaySteps = async (today: string): Promise<DailySteps | null> => {
+  try {
+    const profile = await garminGet('/userprofile-service/socialProfile');
+    if (!profile.ok) throw new Error(`profile request failed with ${profile.status}`);
+    const { displayName } = (await profile.json()) as { displayName?: unknown };
+    if (typeof displayName !== 'string') throw new Error('profile has no display name');
+    const response = await garminGet(
+      `/usersummary-service/usersummary/daily/${encodeURIComponent(displayName)}?calendarDate=${today}`,
+    );
+    if (!response.ok) throw new Error(`summary request failed with ${response.status}`);
+    const summary = (await response.json()) as GarminDaySummary;
+    if (typeof summary.totalSteps !== 'number') return null;
+    return { date: today, steps: summary.totalSteps, goal: typeof summary.dailyStepGoal === 'number' ? summary.dailyStepGoal : null };
+  } catch (error) {
+    logSync('garmin', `live steps failed: ${error instanceof Error ? error.message : String(error)}`);
+    return null;
+  }
 };

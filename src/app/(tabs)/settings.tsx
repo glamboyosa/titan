@@ -35,6 +35,7 @@ import {
 } from '@/integrations/strava';
 import { canUseBrowserSignIn, signInWithBrowser } from '@/integrations/strava/sign-in';
 import { toLocalDateString, type ActivitySource } from '@/integrations/types';
+import { useSync } from '@/hooks/use-sync';
 import { useTheme } from '@/theme/theme-provider';
 import { border, fonts, space } from '@/theme/tokens';
 
@@ -118,6 +119,7 @@ const Connection = <T,>({
   const [sheetUrl, setSheetUrl] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const { busy, error, attempt } = useAttempt();
+  const { syncFresh } = useSync();
 
   const load = useCallback(async () => {
     setCurrent(await status());
@@ -131,11 +133,18 @@ const Connection = <T,>({
     }, [attempt, load]),
   );
 
+  // A new login pulls its history straight away rather than at the next app open.
+  const afterSignIn = async () => {
+    await load();
+    await syncFresh();
+    await load();
+  };
+
   const onCapture = (value: T) => {
     setSheetUrl(null);
     attempt(async () => {
       await connect(value);
-      await load();
+      await afterSignIn();
     });
   };
 
@@ -148,7 +157,7 @@ const Connection = <T,>({
       const value = await signInWith(signInUrl());
       if (value === null) return;
       await connect(value);
-      await load();
+      await afterSignIn();
     });
 
   const connected = current === 'connected';

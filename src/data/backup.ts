@@ -51,25 +51,82 @@ export const parseBackup = (text: string): Backup => {
   return candidate as Backup;
 };
 
-/**
- * Replaces the history tables with a backup's rows in one transaction. Column names come from the
- * file, so each one is checked against the table's real columns before it reaches SQL.
- */
-export const importBackup = async (db: SQLiteDatabase, backup: Backup) => {
+const readColumns = async (db: SQLiteDatabase) => {
   const columns = new Map<Table, Set<string>>();
   for (const table of tables) {
     const info = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${table})`);
     columns.set(table, new Set(info.map((column) => column.name)));
   }
+  return columns;
+};
+
+/** The row's column names, each checked against the table so file text never becomes SQL. */
+const checkedNames = (table: Table, row: Row, allowed: Set<string> | undefined) => {
+  const names = Object.keys(row);
+  const unknown = names.find((name) => !allowed?.has(name));
+  if (unknown) throw new Error(`Export column ${table}.${unknown} doesn't exist`);
+  return names;
+};
+
+// What makes two rows the same entry on two phones. Row ids differ between devices, so they're
+// left out and each phone numbers what it adds.
+const sameEntry: Record<Table, string[]> = {
+  blocks: ['id'],
+  away: ['start_date', 'end_date', 'note'],
+  set_logs: ['date', 'exercise', 'set_index', 'completed_at'],
+  evidence: ['source', 'external_id'],
+};
+
+/**
+ * Adds a backup from another phone to this one in one transaction, keeping everything already
+ * here. An entry this phone already has, such as the same set or the same synced activity, is
+ * skipped. Returns how many sets and activities were added.
+ */
+export const mergeBackup = async (db: SQLiteDatabase, backup: Backup) => {
+  const columns = await readColumns(db);
+  const added = { sets: 0, activities: 0 };
+
+  // Exclusive: returning from the file picker starts a sync, whose writes must not land inside
+  // this transaction or break it.
+  await db.withExclusiveTransactionAsync(async (txn) => {
+    for (const table of tables) {
+      const key = sameEntry[table];
+      for (const row of backup.tables[table]) {
+        const names = checkedNames(table, row, columns.get(table)).filter((name) => name !== 'id' || table === 'blocks');
+        const existing = await txn.getFirstAsync(
+          `SELECT 1 FROM ${table} WHERE ${key.map((name) => `${name} IS ?`).join(' AND ')}`,
+          ...key.map((name) => row[name] ?? null),
+        );
+        if (existing) continue;
+        await txn.runAsync(
+          `INSERT INTO ${table} (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`,
+          ...names.map((name) => row[name]),
+        );
+        // Watch sets may be dropped below, so only sets logged in Titan are counted as added.
+        if (table === 'set_logs' && row.source === 'titan') added.sets += 1;
+        if (table === 'evidence') added.activities += 1;
+      }
+    }
+    // Sets logged in Titan replace a watch's copy of the same day, as in replaceGarminSets.
+    await txn.runAsync(
+      "DELETE FROM set_logs WHERE source = 'garmin' AND date IN (SELECT date FROM set_logs WHERE source = 'titan')",
+    );
+  });
+  return added;
+};
+
+/**
+ * Replaces the history tables with a backup's rows in one transaction. Column names come from the
+ * file, so each one is checked against the table's real columns before it reaches SQL.
+ */
+export const importBackup = async (db: SQLiteDatabase, backup: Backup) => {
+  const columns = await readColumns(db);
 
   await db.withTransactionAsync(async () => {
     for (const table of tables) {
       await db.runAsync(`DELETE FROM ${table}`);
-      const allowed = columns.get(table);
       for (const row of backup.tables[table]) {
-        const names = Object.keys(row);
-        const unknown = names.find((name) => !allowed?.has(name));
-        if (unknown) throw new Error(`Export column ${table}.${unknown} doesn't exist`);
+        const names = checkedNames(table, row, columns.get(table));
         await db.runAsync(
           `INSERT INTO ${table} (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`,
           ...names.map((name) => row[name]),

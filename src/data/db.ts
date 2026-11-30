@@ -444,3 +444,7 @@ export const listStepsBetween = (db: SQLiteDatabase, from: LocalDate, to: LocalD
 /** The latest day with a stored step count, or null before the first steps pull. */
 export const latestStepsDate = async (db: SQLiteDatabase) =>
   (await db.getFirstAsync<{ date: LocalDate | null }>('SELECT MAX(date) AS date FROM daily_steps'))?.date ?? null;
+
+/** Sets logged in Titan on a day; a watch's imported sets aren't counted. */
+export const countTitanSetsOn = async (db: SQLiteDatabase, date: LocalDate) =>
+  (await db.getFirstAsync<{ count: number }>("SELECT COUNT(*) AS count FROM set_logs WHERE source = 'titan' AND date = ?", date))?.count ?? 0;

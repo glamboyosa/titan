@@ -1,5 +1,5 @@
-import { exportBackup, importBackup, parseBackup } from '@/data/backup';
-import { addAway, initializeDatabase, insertSet, listAway, listSetsOn, schemaVersion, tickRun } from '@/data/db';
+import { exportBackup, importBackup, mergeBackup, parseBackup } from '@/data/backup';
+import { addAway, initializeDatabase, insertSet, listAway, listRuns, listSetsBetween, listSetsOn, replaceGarminSets, schemaVersion, tickRun } from '@/data/db';
 import { openTestDatabase } from '@/integrations/test-utils';
 
 const seeded = async () => {
@@ -48,6 +48,45 @@ describe('backup', () => {
     const backup = await exportBackup(db);
     backup.tables.away = [{ id: 9, 'start_date) VALUES (1); DROP TABLE away; --': '2026-01-01' }];
     await expect(importBackup(db, backup)).rejects.toThrow("doesn't exist");
+    expect(await listAway(db)).toHaveLength(1);
+  });
+});
+
+describe('mergeBackup', () => {
+  it('adds the other phone’s sets and runs and keeps what this phone already has', async () => {
+    const iphone = await exportBackup(await seeded());
+    const { db: pixel } = openTestDatabase();
+    await initializeDatabase(pixel);
+    await insertSet(pixel, { date: '2026-11-29', exercise: 'Lat pulldown', setIndex: 1, weightKg: 50, reps: 10 });
+
+    expect(await mergeBackup(pixel, parseBackup(JSON.stringify(iphone)))).toEqual({ sets: 1, activities: 1 });
+
+    expect(await listSetsOn(pixel, '2026-11-29')).toMatchObject([{ exercise: 'Lat pulldown' }]);
+    expect(await listSetsOn(pixel, '2026-11-30')).toMatchObject([{ exercise: 'Leg press', weightKg: 100 }]);
+    expect(await listRuns(pixel, '2026-11-30', '2026-11-30')).toMatchObject([{ runType: 'easy' }]);
+    expect(await listAway(pixel)).toHaveLength(1);
+  });
+
+  it('drops a watch’s copy of a day once that day has sets logged in Titan', async () => {
+    const iphone = await exportBackup(await seeded());
+    const { db: pixel } = openTestDatabase();
+    await initializeDatabase(pixel);
+    await replaceGarminSets(pixel, '2026-11-30', [
+      { exercise: 'Leg press', setIndex: 1, weightKg: 100, reps: 10, completedAt: '2026-11-30T10:00:00Z' },
+    ]);
+
+    expect((await listSetsBetween(pixel, '2026-11-30', '2026-11-30')).map((set) => set.source)).toEqual(['garmin']);
+
+    await mergeBackup(pixel, iphone);
+
+    expect((await listSetsBetween(pixel, '2026-11-30', '2026-11-30')).map((set) => set.source)).toEqual(['titan']);
+  });
+
+  it('adds nothing twice when the same file is imported again', async () => {
+    const db = await seeded();
+    const backup = await exportBackup(db);
+    expect(await mergeBackup(db, backup)).toEqual({ sets: 0, activities: 0 });
+    expect(await listSetsOn(db, '2026-11-30')).toHaveLength(1);
     expect(await listAway(db)).toHaveLength(1);
   });
 });
