@@ -282,6 +282,17 @@ Each issue is a branch in a worktree, with the user as human-in-the-loop for rev
     - Small sprite animations for moments worth celebrating: a PR, a full week on plan, the year-end recap.
     - Takes its direction from the user's other projects: pulse, katalepsis, conclave and glamboyosa.xyz/wishlist.
     - Respects reduced motion.
+15. **Day, week and month recaps.** History is the point of tracking, so the recap goes beyond the year view.
+    - A Recap screen with Day, Week, Month and Year tabs. Each shows:
+      - sessions against plan
+      - volume, and the change from the previous period
+      - new PRs
+      - gym visits
+      - runs, with minutes by type
+      - the top exercises
+    - Tapping a past day on Today or Plan opens that day's recap: what was logged or synced and where it came from.
+    - It reuses issue 10's volume and PR maths, plus the attendance rules: trained, gym with no log, missed.
+    - Empty periods still look designed.
 
 ## Risks
 
