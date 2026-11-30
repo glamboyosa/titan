@@ -3,6 +3,8 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 
+import { burstSize } from '@/components/brand/frames';
+import { Burst, TitanMark } from '@/components/brand/titan-mark';
 import { Screen } from '@/components/screen';
 import { Button } from '@/components/ui/button';
 import { Marker } from '@/components/ui/marker';
@@ -22,6 +24,9 @@ const formatChange = (summary: SessionSummary) => {
   const change = summary.volume - summary.previousVolume;
   return `${change >= 0 ? '+' : '−'}${formatKg(Math.abs(change))}`;
 };
+
+const prBurstCell = 3;
+const prBurst = burstSize * prBurstCell;
 
 const backToToday = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
@@ -80,6 +85,7 @@ const SummaryScreen = () => {
 
   return (
     <Screen eyebrow={`${formatDay(date)} · Session done`} title={session.session.title}>
+      {empty && <TitanMark cell={4} play />}
       {empty && <Text tone="muted">Nothing logged for this session. Volume, duration and PRs show here once you log sets.</Text>}
       <StatGrid>
         <Stat wide label="Volume" value={empty ? '—' : formatKg(summary.volume)} unit={empty ? undefined : 'kg'} />
@@ -96,12 +102,16 @@ const SummaryScreen = () => {
         <View style={{ gap: space.sm }}>
           <Text variant="label" tone="ink">New PRs</Text>
           {summary.prs.length === 0 && <Text tone="muted">None this time. An exercise’s first log sets its baseline.</Text>}
-          {summary.prs.map((pr) => (
+          {summary.prs.map((pr, index) => (
             <View key={pr.exercise}>
               <Rule />
               <View style={{ flexDirection: 'row', gap: space.md, paddingVertical: space.sm }}>
                 <View style={{ paddingTop: 6 }}>
                   <Marker kind="strength" />
+                  {/* Centred on the 10 pt marker; rows pop one after another, capped so a big day still ends quickly. */}
+                  <View pointerEvents="none" style={{ position: 'absolute', top: 6 + 5 - prBurst / 2, left: 5 - prBurst / 2 }}>
+                    <Burst cell={prBurstCell} delay={200 + Math.min(index, 4) * 90} />
+                  </View>
                 </View>
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text variant="bodyStrong">{pr.exercise}</Text>

@@ -3,6 +3,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { View } from 'react-native';
 
+import { TitanMark } from '@/components/brand/titan-mark';
 import { DayDetail } from '@/components/recap/day-detail';
 import { canShareImage, shareImage } from '@/components/recap/share-image';
 import { VolumeBars } from '@/components/recap/volume-bars';
@@ -373,9 +374,11 @@ const RecapScreen = () => {
 
       {/* The card is what gets shared, so it carries its own name and background. */}
       <View ref={card} collapsable={false} style={{ gap: space.xl, backgroundColor: colors.paper, paddingVertical: space.sm }}>
-        {/* Issue 14's recap sprite sits in this header row, beside the wordmark. */}
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
-          <Text variant="display" size="sm">Titan</Text>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+            <TitanMark cell={2} play delay={150} />
+            <Text variant="display" size="sm">Titan</Text>
+          </View>
           <Text variant="label">{cardLabel(period)}</Text>
         </View>
 

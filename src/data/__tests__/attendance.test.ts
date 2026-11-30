@@ -1,5 +1,5 @@
-import { attendanceWords, dayAttendance, pendingAttendance, proofByDate } from '@/data/attendance';
-import { dayPlan } from '@/data/schedule';
+import { attendanceWords, dayAttendance, isWeekOnPlan, pendingAttendance, proofByDate, type DayProof } from '@/data/attendance';
+import { addDays, dayPlan } from '@/data/schedule';
 import { titanBuild } from '@/data/titan-build';
 
 const today = '2026-11-30';
@@ -69,5 +69,56 @@ describe('proofByDate', () => {
     expect(proof.get('2026-11-27')).toEqual({ setCount: 2, evidence: ['visit'] });
     expect(proof.get('2026-11-28')).toEqual({ setCount: 0, evidence: ['run'] });
     expect(proof.get('2026-11-29')).toBeUndefined();
+  });
+});
+
+describe('isWeekOnPlan', () => {
+  const weekStart = '2026-11-23';
+  const week = (proofFor: (date: string, planned: boolean) => DayProof | undefined, away = []) =>
+    Array.from({ length: 7 }, (_, index) => {
+      const date = addDays(weekStart, index);
+      const dayPlanned = dayPlan(titanBuild, date, away);
+      return { plan: dayPlanned, attendance: dayAttendance(dayPlanned, date, today, proofFor(date, dayPlanned.kind === 'session')) };
+    });
+  const trained: DayProof = { setCount: 5, evidence: [] };
+
+  it('is on plan when every planned session day was trained', () => {
+    expect(isWeekOnPlan(week((_date, planned) => (planned ? trained : undefined)))).toBe(true);
+  });
+
+  it('is not on plan while a planned session is missing', () => {
+    let skipped = false;
+    const days = week((_date, planned) => {
+      if (!planned) return undefined;
+      if (!skipped) {
+        skipped = true;
+        return undefined;
+      }
+      return trained;
+    });
+    expect(isWeekOnPlan(days)).toBe(false);
+  });
+
+  it('is never on plan when nothing was planned', () => {
+    const outside = Array.from({ length: 7 }, (_, index) => {
+      const date = addDays('2020-01-06', index);
+      const outsidePlan = dayPlan(titanBuild, date, []);
+      return { plan: outsidePlan, attendance: dayAttendance(outsidePlan, date, today, trained) };
+    });
+    expect(isWeekOnPlan(outside)).toBe(false);
+  });
+
+  it('lets a rest-day session stand in for a missed one, but not a bare gym visit', () => {
+    let first = true;
+    const swapped = week((_date, planned) => {
+      if (planned && first) {
+        first = false;
+        return undefined;
+      }
+      return trained;
+    });
+    expect(isWeekOnPlan(swapped)).toBe(true);
+    const visitOnly = week((_date, planned) => (planned ? { setCount: 0, evidence: ['visit'] } : undefined));
+    expect(isWeekOnPlan(visitOnly)).toBe(false);
   });
 });

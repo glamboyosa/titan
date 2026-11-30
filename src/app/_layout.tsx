@@ -5,6 +5,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 
+import { SplashHandoff } from '@/components/brand/splash-handoff';
 import { DevImport } from '@/components/dev-import';
 import { databaseName, initializeDatabase } from '@/data/db';
 import { useNotificationScheduler } from '@/notifications/use-notification-scheduler';
@@ -46,6 +47,7 @@ const RootLayout = () => {
         <DevImport />
         <RootStack />
       </SQLiteProvider>
+      <SplashHandoff />
     </ThemeProvider>
   );
 };

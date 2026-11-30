@@ -44,6 +44,17 @@ const strengthWords: Record<StrengthStatus, string | null> = {
 export const attendanceWords = (attendance: DayAttendance) =>
   [strengthWords[attendance.strength], attendance.ran && 'ran'].filter(Boolean).join(', ');
 
+/**
+ * A week is on plan once every planned session day has been matched by a trained day, as the
+ * recap's streak counts it. Training on a rest day stands in for a missed one; a gym visit with
+ * nothing logged doesn't. A week with nothing planned is never on plan.
+ */
+export const isWeekOnPlan = (days: { plan: DayPlan; attendance: DayAttendance }[]) => {
+  const planned = days.filter((day) => day.plan.kind === 'session').length;
+  const trained = days.filter((day) => day.attendance.strength === 'trained').length;
+  return planned > 0 && trained >= planned;
+};
+
 /** Groups per-day set counts and evidence kinds by date, for looking up one day's proof at a time. */
 export const proofByDate = (
   sets: { date: LocalDate; count: number }[],

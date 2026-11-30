@@ -1,11 +1,13 @@
+import { useState } from 'react';
 import { View } from 'react-native';
 
+import { WeekSweep } from '@/components/brand/week-sweep';
 import { DayMarks } from '@/components/ui/day-marks';
 import { Hatch } from '@/components/ui/hatch';
 import { PressScale } from '@/components/ui/press-scale';
 import { Text } from '@/components/ui/text';
 import { addDays, dayOfMonth, dayPlan, formatDay, formatRange, startOfWeek, weekdayName } from '@/data/schedule';
-import { attendanceWords, dayAttendance, pendingAttendance, type DayProof } from '@/data/attendance';
+import { attendanceWords, dayAttendance, isWeekOnPlan, pendingAttendance, type DayProof } from '@/data/attendance';
 import type { Away, Block, LocalDate } from '@/data/types';
 import { useTheme } from '@/theme/theme-provider';
 import { border, minTouch, space } from '@/theme/tokens';
@@ -28,6 +30,20 @@ export const WeekStrip = ({ block, away, weekStart, today, selected, onSelect, o
   const days = Array.from({ length: 7 }, (_, index) => addDays(weekStart, index));
   const weekPlan = dayPlan(block, weekStart, []);
   const weekLabel = weekPlan.kind === 'outside' ? 'Week' : `Week ${weekPlan.week}`;
+  const week = days.map((date) => {
+    const plan = dayPlan(block, date, away);
+    return { date, plan, attendance: proof ? dayAttendance(plan, date, today, proof.get(date)) : pendingAttendance(plan) };
+  });
+  const onPlan = proof !== undefined && isWeekOnPlan(week);
+
+  // Celebrate the moment a week goes on plan while you watch (back from a session, or after a sync),
+  // not every time an already-complete week loads.
+  const [seen, setSeen] = useState<{ weekStart: LocalDate; onPlan: boolean }>();
+  const [sweep, setSweep] = useState<{ weekStart: LocalDate; count: number }>();
+  if (proof !== undefined && (seen?.weekStart !== weekStart || seen.onPlan !== onPlan)) {
+    setSeen({ weekStart, onPlan });
+    if (onPlan && seen?.weekStart === weekStart && !seen.onPlan) setSweep({ weekStart, count: (sweep?.count ?? 0) + 1 });
+  }
 
   const arrow = (label: string, weeks: number) => (
     <PressScale
@@ -53,9 +69,7 @@ export const WeekStrip = ({ block, away, weekStart, today, selected, onSelect, o
         </View>
       </View>
       <View style={{ flexDirection: 'row', borderTopWidth: border.heavy, borderBottomWidth: border.hairline, borderColor: colors.ink }}>
-        {days.map((date) => {
-          const plan = dayPlan(block, date, away);
-          const attendance = proof ? dayAttendance(plan, date, today, proof.get(date)) : pendingAttendance(plan);
+        {week.map(({ date, plan, attendance }) => {
           const isSelected = date === selected;
           return (
             <PressScale
@@ -93,6 +107,7 @@ export const WeekStrip = ({ block, away, weekStart, today, selected, onSelect, o
             </PressScale>
           );
         })}
+        {onPlan && sweep?.weekStart === weekStart && <WeekSweep key={sweep.count} top={-border.heavy} height={border.heavy * 2} />}
       </View>
     </View>
   );
