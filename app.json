@@ -13,7 +13,8 @@
         "foregroundImage": "./assets/images/android-icon-foreground.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.glamboyosa.titan"
+      "package": "com.glamboyosa.titan",
+      "permissions": ["android.permission.USE_EXACT_ALARM"]
     },
     "web": {
       "output": "single",

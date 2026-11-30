@@ -13,6 +13,8 @@ type Props = {
   min?: number;
   max?: number;
   unit?: string;
+  /** Shows the value formatted, such as a time of day. A formatted value is stepped, never typed. */
+  format?: (value: number) => string;
   onChange: (value: number) => void;
 };
 
@@ -23,7 +25,7 @@ const round = (value: number) => Number(value.toFixed(2));
  * Thumb-sized −/+ control for weights and reps. Tapping the number types a value directly,
  * for big jumps such as a first session's starting weight.
  */
-export const Stepper = ({ label, value, step, min = 0, max = Infinity, unit, onChange }: Props) => {
+export const Stepper = ({ label, value, step, min = 0, max = Infinity, unit, format, onChange }: Props) => {
   const { colors } = useTheme();
   const [typing, setTyping] = useState<string>();
   // Whole-number steps (reps, seconds) never take a fraction, even when typed.
@@ -76,9 +78,9 @@ export const Stepper = ({ label, value, step, min = 0, max = Infinity, unit, onC
           accessible
           accessibilityRole="adjustable"
           accessibilityLabel={label}
-          accessibilityValue={{ text: `${value}${unit ? ` ${unit}` : ''}` }}
-          accessibilityHint="Double tap to type a value"
-          accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }, { name: 'activate' }]}
+          accessibilityValue={{ text: format ? format(value) : `${value}${unit ? ` ${unit}` : ''}` }}
+          accessibilityHint={format ? undefined : 'Double tap to type a value'}
+          accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }, ...(format ? [] : [{ name: 'activate' }])]}
           onAccessibilityAction={(event) => {
             const action = event.nativeEvent.actionName;
             if (action === 'activate') setTyping(String(value));
@@ -88,8 +90,8 @@ export const Stepper = ({ label, value, step, min = 0, max = Infinity, unit, onC
           {/* The display face has proportional digits; the value sits centred between fixed
               buttons, so a width change re-centres the number without moving the controls. */}
           {typing === undefined ? (
-            <Text variant="display" size="lg" onPress={() => setTyping(String(value))}>
-              {value}
+            <Text variant="display" size="lg" numeric={!!format} onPress={format ? undefined : () => setTyping(String(value))}>
+              {format ? format(value) : value}
             </Text>
           ) : (
             <TextInput

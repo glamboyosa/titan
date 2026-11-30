@@ -43,7 +43,9 @@ export const DataSection = () => {
 
   return (
     <View style={{ gap: space.md }}>
-      <Text variant="display" size="md">Data</Text>
+      <Text variant="label" accessibilityRole="header">
+        Data
+      </Text>
       <Text tone="muted">Your plans, sets, runs, gym visits and away dates as one file. Logins aren&apos;t included.</Text>
       <Button label={busy ? 'Exporting…' : 'Export data'} variant="secondary" disabled={busy} onPress={exportData} />
       {status && <Text accessibilityLiveRegion="polite">{status}</Text>}

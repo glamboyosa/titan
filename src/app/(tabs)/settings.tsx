@@ -5,6 +5,7 @@ import { Platform, TextInput, View } from 'react-native';
 
 import { openAIKeyEnding, removeOpenAIKey, saveOpenAIKey } from '@/ai/openai-key';
 import { LoginSheet, type LoginPage } from '@/components/login-sheet';
+import { NotificationSettingsSection } from '@/components/notification-settings';
 import { Screen } from '@/components/screen';
 import { DataSection } from '@/components/settings/data-section';
 import { Button } from '@/components/ui/button';
@@ -477,6 +478,11 @@ const SettingsScreen = () => (
       AI
     </Text>
     <OpenAIKey />
+    <Rule weight="heavy" />
+    <Text variant="label" accessibilityRole="header">
+      Notifications
+    </Text>
+    <NotificationSettingsSection />
     <Rule weight="heavy" />
     <DataSection />
   </Screen>

@@ -7,6 +7,7 @@ import { useEffect } from 'react';
 
 import { DevImport } from '@/components/dev-import';
 import { databaseName, initializeDatabase } from '@/data/db';
+import { useNotificationScheduler } from '@/notifications/use-notification-scheduler';
 import { fontAssets } from '@/theme/fonts';
 import { ThemeProvider, useTheme } from '@/theme/theme-provider';
 
@@ -14,6 +15,7 @@ SplashScreen.preventAutoHideAsync();
 
 const RootStack = () => {
   const { colors, scheme } = useTheme();
+  useNotificationScheduler();
   return (
     <>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
@@ -40,7 +42,7 @@ const RootLayout = () => {
 
   return (
     <ThemeProvider>
-      <SQLiteProvider databaseName={databaseName} onInit={initializeDatabase}>
+      <SQLiteProvider databaseName={databaseName} onInit={initializeDatabase} options={{ enableChangeListener: true }}>
         <DevImport />
         <RootStack />
       </SQLiteProvider>
