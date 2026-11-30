@@ -139,3 +139,36 @@ export const fetchSince = async (since: Date): Promise<ExternalActivity[]> => {
   }
   return activities;
 };
+
+export type KioskCode = { door: string; token: string };
+
+/**
+ * Reads the QR on the gym's door screen: `gymmaster://checkin/<base64 of "door/<id>/token/<token>">`.
+ * The screen shows a new token about every minute, so a code is only good right after it's scanned.
+ */
+export const parseKioskCode = (payload: string): KioskCode | null => {
+  const match = /^gymmaster:\/\/checkin\/([A-Za-z0-9+/=]+)$/.exec(payload.trim());
+  if (!match) return null;
+  const parts = /^door\/(\d+)\/token\/(\w+)$/.exec(atob(match[1]));
+  return parts ? { door: parts[1], token: parts[2] } : null;
+};
+
+/**
+ * First try at checking in from Titan: signs in as the member, then sends the door and token to
+ * GymMaster's member kiosk check-in. Returns GymMaster's reply as-is, so a test at the door shows
+ * exactly what it accepts.
+ */
+export const tryKioskCheckIn = async ({ door, token }: KioskCode) => {
+  const credentials = await store.read();
+  if (!credentials) throw new Error('GymMaster is not connected');
+  if (!(await login(credentials))) throw new Error('GymMaster did not accept the saved login');
+  const response = await fetch(`${portalUrl(credentials.subdomain)}/api/v2/member/kiosk/checkin`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ doorid: door, door, token }).toString(),
+  });
+  const body = (await response.text()).slice(0, 600);
+  logSync('gymmaster', `kiosk check-in ${response.status}: ${body}`);
+  return { status: response.status, body };
+};
