@@ -10,7 +10,8 @@
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#ea5400",
-        "foregroundImage": "./assets/images/android-icon-foreground.png"
+        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.glamboyosa.titan",
@@ -27,10 +28,10 @@
         {
           "backgroundColor": "#f8f5f1",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 120,
+          "imageWidth": 200,
           "dark": {
             "backgroundColor": "#0c0d10",
-            "image": "./assets/images/splash-icon.png"
+            "image": "./assets/images/splash-icon-dark.png"
           }
         }
       ],
