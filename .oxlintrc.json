@@ -22,7 +22,8 @@
     ".expo",
     "dist",
     "ios",
-    "android"
+    "android",
+    ".claude"
   ],
   "rules": {
     "react/react-in-jsx-scope": "off",

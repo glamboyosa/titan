@@ -1,9 +1,11 @@
 import { useFonts } from 'expo-font';
+import { SQLiteProvider } from 'expo-sqlite';
 import Stack from 'expo-router/stack';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 
+import { databaseName, initializeDatabase } from '@/data/db';
 import { fontAssets } from '@/theme/fonts';
 import { ThemeProvider, useTheme } from '@/theme/theme-provider';
 
@@ -32,7 +34,9 @@ const RootLayout = () => {
 
   return (
     <ThemeProvider>
-      <RootStack />
+      <SQLiteProvider databaseName={databaseName} onInit={initializeDatabase}>
+        <RootStack />
+      </SQLiteProvider>
     </ThemeProvider>
   );
 };
