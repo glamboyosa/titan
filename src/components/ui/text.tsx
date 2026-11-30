@@ -24,7 +24,10 @@ export const Text = ({ variant = 'body', size = 'md', tone, numeric, style, ...r
       ? {
           fontFamily: fonts.display,
           fontSize: displaySizes[size],
-          lineHeight: Math.round(displaySizes[size] * 1.02),
+          // iOS clips glyphs that rise above the line box, and Anton's caps are taller than its
+          // em, so the line box gets room for them and a negative margin keeps the tight stack.
+          lineHeight: Math.round(displaySizes[size] * 1.25),
+          marginVertical: -Math.round(displaySizes[size] * 0.11),
           textTransform: 'uppercase' as const,
         }
       : variant === 'label'

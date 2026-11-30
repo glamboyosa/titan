@@ -1,11 +1,13 @@
-import { randomUUID } from 'expo-crypto';
+import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useState } from 'react';
-import { ScrollView, TextInput, View } from 'react-native';
+import { useEffect, useState, type ComponentProps } from 'react';
+import { Linking, ScrollView, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { chatGPTPrompt, chatGPTUrl, parsePastedBlock } from '@/ai/chatgpt';
 import { generateBlock } from '@/ai/generate-block';
+import { hasOpenAIKey } from '@/ai/openai-key';
 import type { BlockDraft } from '@/ai/validate-block';
 import { BlockPreview } from '@/components/plan/block-preview';
 import { Button } from '@/components/ui/button';
@@ -13,7 +15,7 @@ import { PressScale } from '@/components/ui/press-scale';
 import { Rule } from '@/components/ui/rule';
 import { Stepper } from '@/components/ui/stepper';
 import { Text } from '@/components/ui/text';
-import { activateBlock } from '@/data/db';
+import { addBlock } from '@/data/db';
 import { addDays, formatDay, startOfWeek, toLocalDate } from '@/data/schedule';
 import type { LocalDate } from '@/data/types';
 import { useTheme } from '@/theme/theme-provider';
@@ -81,23 +83,63 @@ const StartPicker = ({ value, earliest, onChange }: StartPickerProps) => {
   );
 };
 
+/** A multiline field whose border is its focus ring. */
+const Area = (props: ComponentProps<typeof TextInput> & { accessibilityLabel: string }) => {
+  const { colors } = useTheme();
+  const [focused, setFocused] = useState(false);
+  return (
+    <TextInput
+      multiline
+      placeholderTextColor={colors.muted}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      textAlignVertical="top"
+      style={{
+        minHeight: 120,
+        padding: space.md,
+        borderWidth: border.heavy,
+        // The border is the focus ring (muted to ink), so the browser's own outline is switched off.
+        borderColor: focused ? colors.ink : colors.muted,
+        outlineWidth: 0,
+        color: colors.ink,
+        fontFamily: fonts.body,
+        // 16 keeps iOS Safari from zooming the page when the field takes focus.
+        fontSize: 16,
+        lineHeight: 22,
+      }}
+      {...props}
+    />
+  );
+};
+
 const NewBlockSheet = () => {
   const db = useSQLiteContext();
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const [thisMonday] = useState(() => startOfWeek(toLocalDate(new Date())));
+  // A block can't start in a week that has begun, or days already trained would change plan.
+  const [nextMonday] = useState(() => addDays(startOfWeek(toLocalDate(new Date())), 7));
   const [request, setRequest] = useState('');
-  const [requestFocused, setRequestFocused] = useState(false);
-  const [startDate, setStartDate] = useState(addDays(thisMonday, 7));
+  const [hasKey, setHasKey] = useState<boolean | null>(null);
+  // null until "Paste plan from ChatGPT" opens the field.
+  const [pasted, setPasted] = useState<string | null>(null);
+  const [startDate, setStartDate] = useState(nextMonday);
   const [weeks, setWeeks] = useState(8);
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
 
+  useEffect(() => {
+    // Without a readable key the sheet still offers the ChatGPT path.
+    hasOpenAIKey()
+      .then(setHasKey)
+      .catch(() => setHasKey(false));
+  }, []);
+
   const busy = status.kind === 'generating' || status.kind === 'saving';
+  const asked = request.trim() !== '';
   // A regenerate that fails keeps the last good preview, so it can still be accepted.
   const block = status.kind === 'idle' ? undefined : status.block;
 
   const generate = async () => {
-    if (busy || request.trim() === '') return;
+    if (busy || !asked) return;
     setStatus({ kind: 'generating', block });
     try {
       setStatus({ kind: 'preview', block: await generateBlock({ request, startDate, weeks }) });
@@ -106,10 +148,31 @@ const NewBlockSheet = () => {
     }
   };
 
+  // The ChatGPT app may ignore the link's prompt, so it is on the clipboard too.
+  const openChatGPT = async () => {
+    const blockRequest = { request, startDate, weeks };
+    try {
+      await Clipboard.setStringAsync(chatGPTPrompt(blockRequest));
+      await Linking.openURL(chatGPTUrl(blockRequest));
+      setPasted((current) => current ?? '');
+    } catch (error) {
+      setStatus({ kind: 'error', message: `Couldn't open ChatGPT: ${errorMessage(error)}`, block });
+    }
+  };
+
+  const checkPasted = () => {
+    try {
+      setStatus({ kind: 'preview', block: parsePastedBlock(pasted ?? '', { request, startDate, weeks }) });
+    } catch (error) {
+      setStatus({ kind: 'error', message: errorMessage(error), block });
+    }
+  };
+
   const accept = async (draft: BlockDraft) => {
     setStatus({ kind: 'saving', block: draft });
     try {
-      await activateBlock(db, { id: randomUUID(), ...draft });
+      // Ids only need to be unique on this phone, and two accepts never share a millisecond.
+      await addBlock(db, { id: `${draft.startDate}-${Date.now().toString(36)}`, ...draft });
       router.back();
     } catch (error) {
       setStatus({ kind: 'error', message: `Couldn't save the block: ${errorMessage(error)}`, block: draft });
@@ -122,14 +185,7 @@ const NewBlockSheet = () => {
     setStatus({ kind: 'idle' });
   };
 
-  const generateLabel =
-    status.kind === 'generating'
-      ? 'Generating…'
-      : status.kind === 'error' && !status.block
-        ? 'Try again'
-        : block
-          ? 'Regenerate'
-          : 'Generate';
+  const generateLabel = status.kind === 'generating' ? 'Generating…' : block ? 'Regenerate' : 'Generate';
 
   return (
     <ScrollView
@@ -149,37 +205,19 @@ const NewBlockSheet = () => {
 
       <View style={{ gap: space.xs }}>
         <Text variant="label">What do you want to train?</Text>
-        <TextInput
+        <Area
           value={request}
           onChangeText={setRequest}
-          multiline
           editable={!busy}
           accessibilityLabel="What do you want to train?"
           placeholder="Bigger arms and shoulders, same four days, keep my runs"
-          placeholderTextColor={colors.muted}
-          onFocus={() => setRequestFocused(true)}
-          onBlur={() => setRequestFocused(false)}
-          textAlignVertical="top"
-          style={{
-            minHeight: 120,
-            padding: space.md,
-            borderWidth: border.heavy,
-            // The border is the focus ring (muted to ink), so the browser's own outline is switched off.
-            borderColor: requestFocused ? colors.ink : colors.muted,
-            outlineWidth: 0,
-            color: colors.ink,
-            fontFamily: fonts.body,
-            // 16 keeps iOS Safari from zooming the page when the field takes focus.
-            fontSize: 16,
-            lineHeight: 22,
-          }}
         />
       </View>
       {/* A request in flight already has its dates, so they can't change under it. */}
       <View style={{ gap: space.lg, opacity: busy ? 0.4 : 1, pointerEvents: busy ? 'none' : 'auto' }}>
         <StartPicker
           value={startDate}
-          earliest={thisMonday}
+          earliest={nextMonday}
           onChange={(date) => changeDates(() => setStartDate(date))}
         />
         <Stepper
@@ -192,12 +230,35 @@ const NewBlockSheet = () => {
         />
       </View>
 
+      {hasKey && (
+        <Button label={generateLabel} variant={block ? 'secondary' : 'primary'} disabled={busy || !asked} onPress={generate} />
+      )}
       <Button
-        label={generateLabel}
-        variant={block ? 'secondary' : 'primary'}
-        disabled={busy || request.trim() === ''}
-        onPress={generate}
+        label="Open in ChatGPT"
+        variant={hasKey === false && !block ? 'primary' : 'secondary'}
+        forward
+        disabled={busy || !asked}
+        onPress={openChatGPT}
       />
+      {pasted === null ? (
+        <Button label="Paste plan from ChatGPT" variant="secondary" disabled={busy} onPress={() => setPasted('')} />
+      ) : (
+        <View style={{ gap: space.md }}>
+          <View style={{ gap: space.xs }}>
+            <Text variant="label">Plan from ChatGPT</Text>
+            <Area
+              value={pasted}
+              onChangeText={setPasted}
+              editable={!busy}
+              autoCapitalize="none"
+              autoCorrect={false}
+              accessibilityLabel="Plan from ChatGPT"
+              placeholder="Paste ChatGPT's JSON reply"
+            />
+          </View>
+          <Button label="Check plan" variant="secondary" disabled={busy || pasted.trim() === ''} onPress={checkPasted} />
+        </View>
+      )}
       {status.kind === 'error' && (
         <View
           accessibilityLiveRegion="polite"

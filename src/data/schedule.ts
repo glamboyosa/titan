@@ -8,6 +8,9 @@ const toUtc = (date: LocalDate) => {
   return Date.UTC(year, month - 1, day);
 };
 
+/** Checks a route parameter before it is used as a date. */
+export const isLocalDate = (value: unknown): value is LocalDate => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+
 export const toLocalDate = (date: Date): LocalDate =>
   [date.getFullYear(), date.getMonth() + 1, date.getDate()]
     .map((part, index) => String(part).padStart(index === 0 ? 4 : 2, '0'))
@@ -70,8 +73,46 @@ export const dayPlan = (block: Block, date: LocalDate, away: Away[]): DayPlan =>
   return session ? { kind: 'session', week, phase, session } : { kind: 'rest', week, phase };
 };
 
-/** Planned sessions between two dates, inclusive. Used to show what an away trip skips. */
-export const sessionsBetween = (block: Block, start: LocalDate, end: LocalDate) =>
-  Array.from({ length: daysBetween(start, end) + 1 }, (_, offset) => addDays(start, offset)).filter(
-    (date) => dayPlan(block, date, []).kind === 'session',
-  ).length;
+/**
+ * Planned sessions between two dates, inclusive, each judged by the block that plans that day.
+ * Used to show what an away trip skips.
+ */
+export const sessionsBetween = (blockFor: (date: LocalDate) => Block | null, start: LocalDate, end: LocalDate) =>
+  Array.from({ length: daysBetween(start, end) + 1 }, (_, offset) => addDays(start, offset)).filter((date) => {
+    const block = blockFor(date);
+    return block !== null && dayPlan(block, date, []).kind === 'session';
+  }).length;
+
+/** The last day a block plans. */
+export const blockEnd = (block: Block) => addDays(block.startDate, block.weeks * 7 - 1);
+
+/**
+ * The block that plans a date: of the blocks whose range contains it, the one that started last.
+ * `blocks` come most recently accepted first (`listBlocks`), so of two with the same start the newer wins.
+ */
+export const blockOn = (blocks: Block[], date: LocalDate) =>
+  blocks.reduce<Block | null>(
+    (winner, block) =>
+      block.startDate <= date && date <= blockEnd(block) && (!winner || block.startDate > winner.startDate)
+        ? block
+        : winner,
+    null,
+  );
+
+/** The block that takes over next after `date`, or null when nothing is scheduled later. */
+export const nextBlock = (blocks: Block[], date: LocalDate) => {
+  const starts = blocks.map((block) => block.startDate).filter((start) => start > date);
+  if (starts.length === 0) return null;
+  return blockOn(blocks, starts.reduce((earliest, start) => (start < earliest ? start : earliest)));
+};
+
+/**
+ * The block screens frame `today` with: the one planning it, else the last one to end before it,
+ * else the next one to start.
+ */
+export const currentBlock = (blocks: Block[], today: LocalDate) =>
+  blockOn(blocks, today) ??
+  blocks
+    .filter((block) => blockEnd(block) < today)
+    .reduce<Block | null>((latest, block) => (!latest || blockEnd(block) > blockEnd(latest) ? block : latest), null) ??
+  nextBlock(blocks, today);

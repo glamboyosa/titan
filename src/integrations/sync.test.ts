@@ -6,42 +6,12 @@ import * as garmin from '@/integrations/garmin';
 import * as gymmaster from '@/integrations/gymmaster';
 import * as strava from '@/integrations/strava';
 import { syncActivities, toEvidence } from '@/integrations/sync';
+import { openTestDatabase, type NodeDatabase } from '@/integrations/test-utils';
 import type { ExternalActivity } from '@/integrations/types';
 
 jest.mock('@/integrations/garmin', () => ({ isGarminConnected: jest.fn(), fetchSince: jest.fn() }));
 jest.mock('@/integrations/strava', () => ({ isStravaConnected: jest.fn(), fetchSince: jest.fn() }));
 jest.mock('@/integrations/gymmaster', () => ({ isGymMasterConnected: jest.fn(), fetchSince: jest.fn() }));
-
-// Node's built-in SQLite, typed by hand: the app's tsconfig leaves out Node's types.
-type Statement = {
-  run: (...values: unknown[]) => unknown;
-  all: (...values: unknown[]) => unknown[];
-  get: (...values: unknown[]) => unknown;
-};
-type NodeDatabase = { exec: (sql: string) => void; prepare: (sql: string) => Statement };
-const { DatabaseSync } = jest.requireActual<{ DatabaseSync: new (path: string) => NodeDatabase }>('node:sqlite');
-
-/** The slice of expo-sqlite's async API the data layer uses, over a real in-memory SQLite. */
-const openTestDatabase = () => {
-  const sqlite = new DatabaseSync(':memory:');
-  const db = {
-    execAsync: async (sql: string) => sqlite.exec(sql),
-    runAsync: async (sql: string, ...values: unknown[]) => sqlite.prepare(sql).run(...values),
-    getAllAsync: async (sql: string, ...values: unknown[]) => sqlite.prepare(sql).all(...values),
-    getFirstAsync: async (sql: string, ...values: unknown[]) => sqlite.prepare(sql).get(...values) ?? null,
-    withTransactionAsync: async (task: () => Promise<void>) => {
-      sqlite.exec('BEGIN');
-      try {
-        await task();
-        sqlite.exec('COMMIT');
-      } catch (error) {
-        sqlite.exec('ROLLBACK');
-        throw error;
-      }
-    },
-  };
-  return { db: db as unknown as SQLiteDatabase, sqlite };
-};
 
 const run = (externalId: string, startedAt: string, durationMin: number, distanceKm?: number): ExternalActivity => ({
   source: 'strava',
@@ -176,6 +146,8 @@ describe('initializeDatabase', () => {
   it('upgrades a version 1 database without losing evidence', async () => {
     const { db, sqlite } = openTestDatabase();
     sqlite.exec(`
+      CREATE TABLE blocks (id TEXT PRIMARY KEY NOT NULL, definition TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 0);
+      CREATE UNIQUE INDEX blocks_one_active ON blocks (active) WHERE active = 1;
       CREATE TABLE evidence (
         id INTEGER PRIMARY KEY NOT NULL,
         date TEXT NOT NULL,
@@ -193,7 +165,7 @@ describe('initializeDatabase', () => {
 
     await initializeDatabase(db);
 
-    expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 });
+    expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 });
     expect(sqlite.prepare('SELECT run_type, type_picked FROM evidence').all()).toEqual([
       { run_type: 'easy', type_picked: 0 },
     ]);

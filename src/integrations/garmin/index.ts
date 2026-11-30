@@ -1,12 +1,14 @@
-import { deleteItemAsync, getItemAsync, setItemAsync } from '@/integrations/secure-storage';
+import { connectionStore, SignInExpiredError } from '@/integrations/connection';
 import { toLocalDateString, type ActivityKind, type ExternalActivity } from '@/integrations/types';
 
 /**
- * Garmin Connect Personal API. There is no OAuth login for personal use: the user creates an API
- * key in Garmin Connect web and Titan exchanges it for a bearer token that lasts 24 hours. Paths
- * follow Garmin's official client, github.com/garmin/connect-personal-api-python.
+ * Garmin Connect, signed in through Garmin's own SSO page in the login sheet. The page hands back
+ * a one-time service ticket, which Titan trades for an OAuth2 token pair at Garmin's "DI" token
+ * service, the way the Garmin Connect mobile app does. The exchange, client IDs and headers follow
+ * python-garminconnect (github.com/cyberjunky/python-garminconnect, garminconnect/client), which
+ * replaced garth after Garmin changed its login in March 2026.
  */
-type GarminToken = { accessToken: string; expiresAt: number };
+type GarminToken = { accessToken: string; refreshToken: string; clientId: string; expiresAt: number };
 
 type GarminActivity = {
   activityId: number;
@@ -16,14 +18,54 @@ type GarminActivity = {
   distance?: number | null;
 };
 
-const apiKeyKey = 'garmin.apiKey';
-const tokenKey = 'garmin.token';
-const apiUrl = 'https://personal.connectapi.garmin.com';
+const store = connectionStore<GarminToken>('garmin');
+const apiUrl = 'https://connectapi.garmin.com';
+const tokenUrl = 'https://diauth.garmin.com/di-oauth2-service/oauth/token';
+const ticketGrant = 'https://connectapi.garmin.com/di-oauth2-service/oauth/grant/service_ticket';
+// Garmin rotates these per app release and retires old ones, so each is tried in turn.
+const clientIds = [
+  'GARMIN_CONNECT_MOBILE_ANDROID_DI_2025Q2',
+  'GARMIN_CONNECT_MOBILE_ANDROID_DI_2024Q4',
+  'GARMIN_CONNECT_MOBILE_ANDROID_DI',
+  'GARMIN_CONNECT_MOBILE_IOS_DI',
+];
+// Garmin's API tier expects the mobile app's identity on token and data requests.
+const appHeaders = {
+  'User-Agent': 'GCM-Android-5.23',
+  'X-Garmin-User-Agent':
+    'com.garmin.android.apps.connectmobile/5.23; ; Google/sdk_gphone64_arm64/google; Android/33; Dalvik/2.1.0',
+  'X-Garmin-Paired-App-Version': '10861',
+  'X-Garmin-Client-Platform': 'Android',
+  'X-App-Ver': '10861',
+  'X-Lang': 'en',
+  'X-GCExperience': 'GC5',
+};
 const pageSize = 100;
-// Garmin's own client reuses a cached token only while more than an hour remains.
-const refreshMarginSec = 3600;
+const refreshMarginSec = 900;
 
-/** Reads the `exp` claim of the JWT the token endpoint returns. */
+// The embedded sign-in widget: it shows the ticket on its success page instead of redirecting
+// into Garmin Connect, which would spend it.
+const ssoEmbed = 'https://sso.garmin.com/sso/embed';
+export const garminSignInUrl = `https://sso.garmin.com/sso/signin?${new URLSearchParams({
+  id: 'gauth-widget',
+  embedWidget: 'true',
+  gauthHost: ssoEmbed,
+  service: ssoEmbed,
+  source: ssoEmbed,
+  redirectAfterAccountLoginUrl: ssoEmbed,
+  redirectAfterAccountCreationUrl: ssoEmbed,
+}).toString()}`;
+
+/**
+ * Finds the service ticket on a page of the sign-in flow. The success page carries it in a script
+ * URL, sometimes with escaped slashes, so the ticket ends at a quote, backslash, `&` or space.
+ */
+export const findGarminTicket = ({ url, html }: { url: string; html?: string }) => {
+  const pattern = /[?&]ticket=(ST-[^"'&\\\s]+)/;
+  return url.match(pattern)?.[1] ?? html?.match(pattern)?.[1] ?? null;
+};
+
+/** Reads the `exp` claim of a JWT. */
 const readExpiry = (jwt: string) => {
   const payload = jwt.split('.')[1];
   if (!payload) throw new Error('Garmin token is not a JWT');
@@ -33,44 +75,68 @@ const readExpiry = (jwt: string) => {
   return json.exp as number;
 };
 
-const exchangeKey = async (apiKey: string): Promise<GarminToken> => {
-  const response = await fetch(`${apiUrl}/personalapitoken-service/personal-api/personal-api-key/token`, {
+const postToken = (clientId: string, params: Record<string, string>) =>
+  fetch(tokenUrl, {
     method: 'POST',
-    headers: { Accept: '*/*', Authorization: `ApiKey ${apiKey}` },
+    headers: {
+      ...appHeaders,
+      Authorization: `Basic ${btoa(`${clientId}:`)}`,
+      Accept: 'application/json',
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: new URLSearchParams({ client_id: clientId, ...params }).toString(),
   });
-  if (!response.ok) throw new Error(`Garmin token request failed with ${response.status}`);
-  // The body is the bare JWT, not a JSON object.
-  const accessToken = (await response.text()).trim();
-  const token = { accessToken, expiresAt: readExpiry(accessToken) };
-  await setItemAsync(tokenKey, JSON.stringify(token));
-  return token;
+
+/** Reads a token response; null when it lacks a usable access or refresh token. */
+const parseToken = async (response: Response, clientId: string, previous?: GarminToken): Promise<GarminToken | null> => {
+  const json = await response.json().catch(() => null);
+  if (typeof json?.access_token !== 'string') return null;
+  // A refresh may or may not rotate the refresh token; keep the old one when it doesn't.
+  const refreshToken = typeof json.refresh_token === 'string' ? json.refresh_token : previous?.refreshToken;
+  if (!refreshToken) return null;
+  return { accessToken: json.access_token, refreshToken, clientId, expiresAt: readExpiry(json.access_token) };
 };
 
-/** Checks the key by exchanging it once, then stores it. A rejected key is never saved. */
-export const connectGarmin = async (apiKey: string) => {
-  await exchangeKey(apiKey);
-  await setItemAsync(apiKeyKey, apiKey);
+/** Trades the ticket from the sign-in page for tokens and stores them. A ticket works once. */
+export const connectGarmin = async (ticket: string) => {
+  for (const clientId of clientIds) {
+    const response = await postToken(clientId, { service_ticket: ticket, grant_type: ticketGrant, service_url: ssoEmbed });
+    if (response.status === 429) throw new Error('Garmin is rate limiting sign-ins. Try again later');
+    // A refusal or a malformed answer for one client ID gets the next one, as python-garminconnect does.
+    const token = response.ok ? await parseToken(response, clientId) : null;
+    if (token) {
+      await store.write(token);
+      return;
+    }
+  }
+  throw new Error('Garmin did not accept the sign-in');
 };
 
-export const isGarminConnected = async () => (await getItemAsync(apiKeyKey)) !== null;
-
-export const disconnectGarmin = async () => {
-  await deleteItemAsync(apiKeyKey);
-  await deleteItemAsync(tokenKey);
+const refresh = async (token: GarminToken) => {
+  const response = await postToken(token.clientId, { grant_type: 'refresh_token', refresh_token: token.refreshToken });
+  if (response.status === 400 || response.status === 401) {
+    await store.expire();
+    throw new SignInExpiredError('Garmin');
+  }
+  if (!response.ok) throw new Error(`Garmin token refresh failed with ${response.status}`);
+  const refreshed = await parseToken(response, token.clientId, token);
+  if (!refreshed) throw new Error('Garmin token response is missing fields');
+  await store.write(refreshed);
+  return refreshed;
 };
 
-const readApiKey = async () => {
-  const apiKey = await getItemAsync(apiKeyKey);
-  if (!apiKey) throw new Error('Garmin is not connected');
-  return apiKey;
+const getToken = async () => {
+  const token = await store.read();
+  if (!token) throw new Error('Garmin is not connected');
+  if (token.expiresAt > Math.floor(Date.now() / 1000) + refreshMarginSec) return token;
+  return refresh(token);
 };
 
-const getToken = async (): Promise<GarminToken> => {
-  const stored = await getItemAsync(tokenKey);
-  const token = stored ? (JSON.parse(stored) as GarminToken) : null;
-  if (token && token.expiresAt > Math.floor(Date.now() / 1000) + refreshMarginSec) return token;
-  return exchangeKey(await readApiKey());
-};
+export const garminStatus = store.status;
+
+export const isGarminConnected = store.isConnected;
+
+export const disconnectGarmin = store.clear;
 
 export const garminKindFor = (typeKey: string): ActivityKind => {
   if (typeKey === 'strength_training') return 'strength';
@@ -98,25 +164,27 @@ const isGarminActivity = (value: unknown): value is GarminActivity => {
   );
 };
 
-const fetchPage = (accessToken: string, startDate: string, start: number) =>
-  fetch(
-    `${apiUrl}/activitylist-service/activities/search/activities?startDate=${startDate}&start=${start}&limit=${pageSize}`,
-    { headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` } },
-  );
+/** GETs a Garmin Connect API path, refreshing once if the token was revoked before its expiry. */
+const garminGet = async (path: string) => {
+  const request = (token: GarminToken) =>
+    fetch(`${apiUrl}${path}`, {
+      headers: { ...appHeaders, Accept: 'application/json', Authorization: `Bearer ${token.accessToken}` },
+    });
+  const token = await getToken();
+  const response = await request(token);
+  if (response.status !== 401) return response;
+  return request(await refresh(token));
+};
 
 /** Pulls every activity from the local date of `since` onward. Garmin filters by whole days. */
 export const fetchSince = async (since: Date): Promise<ExternalActivity[]> => {
   const startDate = toLocalDateString(since);
-  let token = await getToken();
   const activities: ExternalActivity[] = [];
 
   for (let start = 0; ; start += pageSize) {
-    let response = await fetchPage(token.accessToken, startDate, start);
-    if (response.status === 401) {
-      // Deleting the key in Garmin Connect kills its tokens early; a fresh exchange tells us if the key still works.
-      token = await exchangeKey(await readApiKey());
-      response = await fetchPage(token.accessToken, startDate, start);
-    }
+    const response = await garminGet(
+      `/activitylist-service/activities/search/activities?startDate=${startDate}&start=${start}&limit=${pageSize}`,
+    );
     if (!response.ok) throw new Error(`Garmin activities request failed with ${response.status}`);
     const json: unknown = await response.json();
     if (!Array.isArray(json) || !json.every(isGarminActivity)) {
@@ -125,4 +193,14 @@ export const fetchSince = async (since: Date): Promise<ExternalActivity[]> => {
     activities.push(...json.map(normalizeGarminActivity));
     if (json.length < pageSize) return activities;
   }
+};
+
+/**
+ * The sets a watch recorded in one strength activity, as Garmin Connect's exercise-sets JSON.
+ * Garmin's Personal API client doesn't list this path, so it may not be served there.
+ */
+export const fetchExerciseSets = async (activityId: string): Promise<unknown> => {
+  const response = await garminGet(`/activity-service/activity/${activityId}/exerciseSets`);
+  if (!response.ok) throw new Error(`Garmin exercise sets request failed with ${response.status}`);
+  return response.json();
 };

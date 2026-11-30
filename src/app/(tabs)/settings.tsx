@@ -1,21 +1,43 @@
-import { useCallback, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { TextInput, View } from 'react-native';
 
 import { hasOpenAIKey, removeOpenAIKey, saveOpenAIKey } from '@/ai/openai-key';
+import { LoginSheet, type LoginPage } from '@/components/login-sheet';
 import { Screen } from '@/components/screen';
 import { Button } from '@/components/ui/button';
 import { Rule } from '@/components/ui/rule';
 import { Text } from '@/components/ui/text';
-import { connectGarmin, disconnectGarmin, isGarminConnected } from '@/integrations/garmin';
-import { connectGymMaster, disconnectGymMaster, isGymMasterConnected } from '@/integrations/gymmaster';
-import { disconnectStrava, isStravaConnected } from '@/integrations/strava';
-import { useStravaLogin } from '@/integrations/strava/use-strava-login';
+import { getSyncedOn } from '@/data/db';
+import { formatDay } from '@/data/schedule';
+import type { LocalDate } from '@/data/types';
+import type { ConnectionStatus } from '@/integrations/connection';
+import { connectGarmin, disconnectGarmin, findGarminTicket, garminSignInUrl, garminStatus } from '@/integrations/garmin';
+import {
+  connectGymMaster,
+  disconnectGymMaster,
+  gymMasterSignInUrl,
+  gymMasterStatus,
+  gymMasterSubdomain,
+  isGymMasterSignedIn,
+  readGymMasterForm,
+} from '@/integrations/gymmaster';
+import {
+  connectStrava,
+  disconnectStrava,
+  parseStravaRedirect,
+  stravaAuthorizeUrl,
+  stravaStatus,
+  type StravaRedirect,
+} from '@/integrations/strava';
+import { toLocalDateString, type ActivitySource } from '@/integrations/types';
 import { useTheme } from '@/theme/theme-provider';
 import { border, fonts, space } from '@/theme/tokens';
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : 'Something went wrong');
 
-/** Runs one connect attempt at a time and keeps its error next to the controls that caused it. */
+/** Runs one action at a time and keeps its error next to the controls that caused it. */
 const useAttempt = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -33,31 +55,78 @@ const useAttempt = () => {
   return { busy, error, attempt };
 };
 
-type ConnectionProps = {
-  name: string;
-  isConnected: () => Promise<boolean>;
-  disconnect: () => Promise<void>;
-  /** What the phone stores: a login connects, a key is only set. */
-  credential?: 'login' | 'key';
-  /** Renders the connect controls; call `onConnected` once credentials are stored. */
-  children: (onConnected: () => void) => ReactNode;
+const statusLabels: Record<ConnectionStatus, string> = {
+  connected: 'Connected',
+  expired: 'Signed out',
+  disconnected: 'Not connected',
 };
 
-const Connection = ({ name, isConnected, disconnect, credential = 'login', children }: ConnectionProps) => {
+const syncedLabel = (syncedOn: LocalDate | null) => {
+  if (!syncedOn) return 'Not synced yet';
+  return syncedOn === toLocalDateString(new Date()) ? 'Synced today' : `Synced ${formatDay(syncedOn)}`;
+};
+
+type ConnectionProps<T> = {
+  source: ActivitySource;
+  name: string;
+  status: () => Promise<ConnectionStatus>;
+  disconnect: () => Promise<void>;
+  /** The service's sign-in page. Throws when the app can't build it, such as a bad gym subdomain. */
+  signInUrl: () => string;
+  capture: (page: LoginPage) => T | null;
+  /** Stores what the sign-in yielded; throws if the service won't accept it. */
+  connect: (value: T) => Promise<void>;
+  /** Hands `capture` the sign-in page's form fields (GymMaster keeps the login itself). */
+  withForms?: boolean;
+  /** Fields the sign-in page needs first, shown while signed out. */
+  children?: ReactNode;
+};
+
+const Connection = <T,>({
+  source,
+  name,
+  status,
+  disconnect,
+  signInUrl,
+  capture,
+  connect,
+  withForms,
+  children,
+}: ConnectionProps<T>) => {
+  const db = useSQLiteContext();
   const { colors } = useTheme();
-  const [connected, setConnected] = useState<boolean | null>(null);
+  const [current, setCurrent] = useState<ConnectionStatus | null>(null);
+  const [syncedOn, setSyncedOn] = useState<LocalDate | null>(null);
+  const [sheetUrl, setSheetUrl] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const { busy, error, attempt } = useAttempt();
 
-  useEffect(() => {
-    attempt(async () => setConnected(await isConnected()));
-  }, [attempt, isConnected]);
+  const load = useCallback(async () => {
+    setCurrent(await status());
+    setSyncedOn(await getSyncedOn(db, source));
+  }, [db, source, status]);
 
-  const copy =
-    credential === 'key'
-      ? { on: 'Key set', off: 'No key', remove: 'Remove key' }
-      : { on: 'Connected', off: 'Not connected', remove: 'Disconnect' };
-  const status = connected === null ? 'Checking' : connected ? copy.on : copy.off;
+  // Sync on Today can expire a session, so the status is re-read whenever Settings comes into view.
+  useFocusEffect(
+    useCallback(() => {
+      attempt(load);
+    }, [attempt, load]),
+  );
+
+  const onCapture = (value: T) => {
+    setSheetUrl(null);
+    attempt(async () => {
+      await connect(value);
+      await load();
+    });
+  };
+
+  const openSignIn = () =>
+    attempt(async () => {
+      setSheetUrl(signInUrl());
+    });
+
+  const connected = current === 'connected';
 
   return (
     <View style={{ gap: space.md }}>
@@ -66,30 +135,42 @@ const Connection = ({ name, isConnected, disconnect, credential = 'login', child
           {name}
         </Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
-          <View style={{ width: 8, height: 8, backgroundColor: connected ? colors.run : colors.rule }} />
+          <View style={{ width: 8, height: 8, backgroundColor: connected ? colors.run : current === 'expired' ? colors.accent : colors.rule }} />
           <Text variant="label" tone={connected ? 'run' : 'muted'}>
-            {status}
+            {current ? statusLabels[current] : 'Checking'}
           </Text>
         </View>
       </View>
-      {connected === false && children(() => setConnected(true))}
-      {connected &&
+      {connected && <Text tone="muted">{syncedLabel(syncedOn)}</Text>}
+      {(current === 'disconnected' || current === 'expired') && (
+        <>
+          {current === 'expired' && <Text tone="muted">{name} stopped accepting Titan’s login.</Text>}
+          {children}
+          <Button
+            label={busy ? 'Connecting…' : current === 'expired' ? 'Sign in again' : 'Connect'}
+            forward={!busy}
+            disabled={busy}
+            onPress={openSignIn}
+          />
+        </>
+      )}
+      {(connected || current === 'expired') &&
         (confirming ? (
           <View style={{ gap: space.sm }}>
-            <Text>Forget the {name} {credential} on this phone?</Text>
+            <Text>Forget the {name} login on this phone?</Text>
             <View style={{ flexDirection: 'row', gap: space.sm }}>
               <View style={{ flex: 1 }}>
                 <Button label="Cancel" variant="secondary" onPress={() => setConfirming(false)} />
               </View>
               <View style={{ flex: 1 }}>
                 <Button
-                  label={copy.remove}
+                  label="Disconnect"
                   disabled={busy}
                   onPress={() =>
                     attempt(async () => {
                       await disconnect();
                       setConfirming(false);
-                      setConnected(false);
+                      await load();
                     })
                   }
                 />
@@ -97,160 +178,186 @@ const Connection = ({ name, isConnected, disconnect, credential = 'login', child
             </View>
           </View>
         ) : (
-          <Button label={copy.remove} variant="secondary" onPress={() => setConfirming(true)} />
+          <Button label="Disconnect" variant="secondary" onPress={() => setConfirming(true)} />
         ))}
-      <ErrorText error={error} />
+      {error && <Text accessibilityLiveRegion="polite">{error}</Text>}
+      <LoginSheet
+        title={name}
+        url={sheetUrl}
+        capture={capture}
+        withForms={withForms}
+        onCapture={onCapture}
+        onClose={() => setSheetUrl(null)}
+      />
     </View>
   );
 };
 
-const Field = ({ label, ...input }: { label: string } & ComponentProps<typeof TextInput>) => {
+const captureStrava = ({ url }: LoginPage) => parseStravaRedirect(url);
+
+const connectWithRedirect = async (redirect: StravaRedirect) => {
+  if ('error' in redirect) throw new Error(redirect.error);
+  await connectStrava(redirect.code);
+};
+
+// Set per build (EAS env var, or `.env` locally) so the gym's portal never appears in this public repo.
+const buildSubdomain = process.env.EXPO_PUBLIC_GYMMASTER_SUBDOMAIN?.trim() || null;
+
+const GymMasterConnection = () => {
   const { colors } = useTheme();
+  const [subdomain, setSubdomain] = useState(buildSubdomain ?? '');
+
+  // Without a build subdomain, signing in again reuses the one typed last time.
+  useEffect(() => {
+    if (buildSubdomain) return;
+    gymMasterSubdomain().then((stored) => stored && setSubdomain(stored));
+  }, []);
+
+  // The login form's latest fields, kept until the portal shows it accepted them.
+  const submitted = useRef<{ email: string; password: string } | null>(null);
+  // Hosts come back lowercased in URLs, so the subdomain is compared and stored that way.
+  const trimmed = subdomain.trim().toLowerCase();
+
+  const capture = ({ url, form }: LoginPage) => {
+    if (form) submitted.current = readGymMasterForm(form) ?? submitted.current;
+    if (!isGymMasterSignedIn(url, trimmed)) return null;
+    // Signed in without a form Titan could read: stop rather than leave the sheet open.
+    return submitted.current ?? new Error('Titan could not read the GymMaster login form');
+  };
+
   return (
-    <View style={{ gap: space.xs }}>
-      <Text variant="label">{label}</Text>
-      <TextInput
-        accessibilityLabel={label}
-        autoCapitalize="none"
-        autoCorrect={false}
-        placeholderTextColor={colors.muted}
-        style={{
-          minHeight: 52,
-          paddingHorizontal: space.md,
-          borderWidth: border.heavy,
-          borderColor: colors.ink,
-          color: colors.ink,
-          fontFamily: fonts.body,
-          // 16 keeps iOS Safari from zooming the page when the field takes focus.
-          fontSize: 16,
-        }}
-        {...input}
-      />
-    </View>
+    <Connection
+      source="gymmaster"
+      name="GymMaster"
+      status={gymMasterStatus}
+      disconnect={disconnectGymMaster}
+      signInUrl={() => {
+        submitted.current = null;
+        return gymMasterSignInUrl(trimmed);
+      }}
+      capture={capture}
+      withForms
+      connect={async (login) => {
+        if (login instanceof Error) throw login;
+        await connectGymMaster({ subdomain: trimmed, ...login });
+      }}>
+      {!buildSubdomain && (
+        <View style={{ gap: space.xs }}>
+          <Text variant="label">Gym subdomain</Text>
+          <TextInput
+            accessibilityLabel="Gym subdomain"
+            value={subdomain}
+            onChangeText={setSubdomain}
+            autoCapitalize="none"
+            autoCorrect={false}
+            spellCheck={false}
+            placeholderTextColor={colors.muted}
+            style={{
+              minHeight: 52,
+              paddingHorizontal: space.md,
+              borderWidth: border.heavy,
+              borderColor: colors.ink,
+              color: colors.ink,
+              fontFamily: fonts.body,
+              // 16 keeps iOS Safari from zooming the page when the field takes focus.
+              fontSize: 16,
+            }}
+          />
+        </View>
+      )}
+    </Connection>
   );
 };
 
-const ErrorText = ({ error }: { error: string | null }) =>
-  error ? <Text accessibilityLiveRegion="polite">{error}</Text> : null;
-
-const StravaConnect = ({ onConnected }: { onConnected: () => void }) => {
-  const { ready, login } = useStravaLogin();
-  const { busy, error, attempt } = useAttempt();
-  return (
-    <View style={{ gap: space.sm }}>
-      <Button
-        label={busy ? 'Connecting…' : 'Connect'}
-        forward={!busy}
-        disabled={!ready || busy}
-        onPress={() =>
-          attempt(async () => {
-            if (await login()) onConnected();
-          })
-        }
-      />
-      <ErrorText error={error} />
-    </View>
-  );
-};
-
-const GarminConnect = ({ onConnected }: { onConnected: () => void }) => {
+/** The OpenAI key for block generation: pasted once, kept in secure storage, never shown again. */
+const OpenAIKey = () => {
+  const { colors } = useTheme();
+  const [keySet, setKeySet] = useState<boolean | null>(null);
   const [apiKey, setApiKey] = useState('');
+  const [confirming, setConfirming] = useState(false);
   const { busy, error, attempt } = useAttempt();
-  const ready = apiKey.trim() !== '' && !busy;
-  const submit = () =>
-    ready &&
-    attempt(async () => {
-      await connectGarmin(apiKey.trim());
-      onConnected();
-    });
-  return (
-    <View style={{ gap: space.md }}>
-      <Field
-        label="Personal API key"
-        value={apiKey}
-        onChangeText={setApiKey}
-        secureTextEntry
-        returnKeyType="done"
-        onSubmitEditing={submit}
-      />
-      <Button
-        label={busy ? 'Connecting…' : 'Connect'}
-        forward={!busy}
-        disabled={!ready}
-        onPress={submit}
-      />
-      <ErrorText error={error} />
-    </View>
-  );
-};
 
-const GymMasterConnect = ({ onConnected }: { onConnected: () => void }) => {
-  const [subdomain, setSubdomain] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const { busy, error, attempt } = useAttempt();
-  const ready = subdomain.trim() !== '' && email.trim() !== '' && password !== '' && !busy;
-  const submit = () =>
-    ready &&
-    attempt(async () => {
-      await connectGymMaster({ subdomain: subdomain.trim(), email: email.trim(), password });
-      onConnected();
-    });
-  return (
-    <View style={{ gap: space.md }}>
-      <Field label="Gym subdomain" value={subdomain} onChangeText={setSubdomain} returnKeyType="next" />
-      <Field
-        label="Email"
-        value={email}
-        onChangeText={setEmail}
-        keyboardType="email-address"
-        autoComplete="email"
-        textContentType="emailAddress"
-        returnKeyType="next"
-      />
-      <Field
-        label="Password"
-        value={password}
-        onChangeText={setPassword}
-        secureTextEntry
-        autoComplete="current-password"
-        textContentType="password"
-        returnKeyType="done"
-        onSubmitEditing={submit}
-      />
-      <Button
-        label={busy ? 'Connecting…' : 'Connect'}
-        forward={!busy}
-        disabled={!ready}
-        onPress={submit}
-      />
-      <ErrorText error={error} />
-    </View>
-  );
-};
+  useEffect(() => {
+    attempt(async () => setKeySet(await hasOpenAIKey()));
+  }, [attempt]);
 
-const OpenAIKeyField = ({ onConnected }: { onConnected: () => void }) => {
-  const [apiKey, setApiKey] = useState('');
-  const { busy, error, attempt } = useAttempt();
   const ready = apiKey.trim() !== '' && !busy;
-  const submit = () =>
+  const save = () =>
     ready &&
     attempt(async () => {
       await saveOpenAIKey(apiKey.trim());
-      onConnected();
+      setApiKey('');
+      setKeySet(true);
     });
+
   return (
     <View style={{ gap: space.md }}>
-      <Field
-        label="API key"
-        value={apiKey}
-        onChangeText={setApiKey}
-        secureTextEntry
-        returnKeyType="done"
-        onSubmitEditing={submit}
-      />
-      <Button label="Save key" disabled={!ready} onPress={submit} />
-      <ErrorText error={error} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Text variant="display" size="md">
+          OpenAI
+        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+          <View style={{ width: 8, height: 8, backgroundColor: keySet ? colors.run : colors.rule }} />
+          <Text variant="label" tone={keySet ? 'run' : 'muted'}>
+            {keySet === null ? 'Checking' : keySet ? 'Key set' : 'No key'}
+          </Text>
+        </View>
+      </View>
+      {keySet === false && (
+        <>
+          <View style={{ gap: space.xs }}>
+            <Text variant="label">API key</Text>
+            <TextInput
+              accessibilityLabel="OpenAI API key"
+              value={apiKey}
+              onChangeText={setApiKey}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="done"
+              onSubmitEditing={save}
+              style={{
+                minHeight: 52,
+                paddingHorizontal: space.md,
+                borderWidth: border.heavy,
+                borderColor: colors.ink,
+                color: colors.ink,
+                fontFamily: fonts.body,
+                // 16 keeps iOS Safari from zooming the page when the field takes focus.
+                fontSize: 16,
+              }}
+            />
+          </View>
+          <Button label="Save key" disabled={!ready} onPress={save} />
+        </>
+      )}
+      {keySet &&
+        (confirming ? (
+          <View style={{ gap: space.sm }}>
+            <Text>Forget the OpenAI key on this phone?</Text>
+            <View style={{ flexDirection: 'row', gap: space.sm }}>
+              <View style={{ flex: 1 }}>
+                <Button label="Cancel" variant="secondary" onPress={() => setConfirming(false)} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Button
+                  label="Remove key"
+                  disabled={busy}
+                  onPress={() =>
+                    attempt(async () => {
+                      await removeOpenAIKey();
+                      setConfirming(false);
+                      setKeySet(false);
+                    })
+                  }
+                />
+              </View>
+            </View>
+          </View>
+        ) : (
+          <Button label="Remove key" variant="secondary" onPress={() => setConfirming(true)} />
+        ))}
+      {error && <Text accessibilityLiveRegion="polite">{error}</Text>}
     </View>
   );
 };
@@ -260,21 +367,32 @@ const SettingsScreen = () => (
     <Text variant="label" accessibilityRole="header">
       Connections
     </Text>
-    <Connection name="Strava" isConnected={isStravaConnected} disconnect={disconnectStrava}>
-      {(onConnected) => <StravaConnect onConnected={onConnected} />}
-    </Connection>
+    <Connection
+      source="strava"
+      name="Strava"
+      status={stravaStatus}
+      disconnect={disconnectStrava}
+      signInUrl={stravaAuthorizeUrl}
+      capture={captureStrava}
+      connect={connectWithRedirect}
+    />
     <Rule />
-    <Connection name="Garmin" isConnected={isGarminConnected} disconnect={disconnectGarmin}>
-      {(onConnected) => <GarminConnect onConnected={onConnected} />}
-    </Connection>
+    <Connection
+      source="garmin"
+      name="Garmin"
+      status={garminStatus}
+      disconnect={disconnectGarmin}
+      signInUrl={() => garminSignInUrl}
+      capture={findGarminTicket}
+      connect={connectGarmin}
+    />
     <Rule />
-    <Connection name="GymMaster" isConnected={isGymMasterConnected} disconnect={disconnectGymMaster}>
-      {(onConnected) => <GymMasterConnect onConnected={onConnected} />}
-    </Connection>
-    <Rule />
-    <Connection name="OpenAI" credential="key" isConnected={hasOpenAIKey} disconnect={removeOpenAIKey}>
-      {(onConnected) => <OpenAIKeyField onConnected={onConnected} />}
-    </Connection>
+    <GymMasterConnection />
+    <Rule weight="heavy" />
+    <Text variant="label" accessibilityRole="header">
+      AI
+    </Text>
+    <OpenAIKey />
   </Screen>
 );
 

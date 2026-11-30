@@ -1,9 +1,11 @@
-import { deleteItemAsync, getItemAsync, setItemAsync } from '@/integrations/secure-storage';
+import { connectionStore, SignInExpiredError } from '@/integrations/connection';
 import { toLocalDateString, type ExternalActivity } from '@/integrations/types';
 
 /**
- * GymMaster member portal, as mapped in docs/spikes/gymmaster.md. The portal keeps its session in
- * the `portalsession` cookie, which the native fetch cookie store holds between requests.
+ * GymMaster member portal, as mapped in docs/spikes/gymmaster.md. The user signs in on the portal's
+ * own page in the login sheet, which hands Titan the email and password they submitted. The portal
+ * has no tokens, and its `portalsession` cookie lasts only until the app quits, so Titan keeps the
+ * login in SecureStore and signs in again with fetch whenever the session has gone.
  */
 export type GymMasterCredentials = { subdomain: string; email: string; password: string };
 
@@ -11,10 +13,32 @@ type Visit = { occurred_iso: string; status: string };
 
 type VisitPage = { error: string | null; pagecount: number; visits: Visit[] };
 
-const credentialsKey = 'gymmaster.credentials';
+const store = connectionStore<GymMasterCredentials>('gymmaster');
 
 const portalUrl = (subdomain: string) => `https://${subdomain}.gymmasteronline.com/portal`;
 
+// The subdomain becomes part of a URL host, so only a bare DNS label is accepted.
+const checkSubdomain = (subdomain: string) => {
+  if (!/^[a-z0-9-]+$/i.test(subdomain)) throw new Error('Gym subdomain is not valid');
+};
+
+export const gymMasterSignInUrl = (subdomain: string) => {
+  checkSubdomain(subdomain);
+  return `${portalUrl(subdomain)}/login`;
+};
+
+/** A good sign-in lands on the account pages; a bad one renders the login form again. */
+export const isGymMasterSignedIn = (url: string, subdomain: string) =>
+  url.startsWith(`${portalUrl(subdomain)}/account`);
+
+/** The portal's own form fields, as the sign-in page submits them. */
+export const readGymMasterForm = (form: Record<string, string>) =>
+  form.email && form.password ? { email: form.email, password: form.password } : null;
+
+/**
+ * Signs in with fetch, which leaves the session cookie in the app's cookie store. Resolves false
+ * when the portal turns the login down (it renders the form again instead of the account page).
+ */
 const login = async ({ subdomain, email, password }: GymMasterCredentials) => {
   const response = await fetch(`${portalUrl(subdomain)}/login`, {
     method: 'POST',
@@ -22,29 +46,17 @@ const login = async ({ subdomain, email, password }: GymMasterCredentials) => {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ email, password }).toString(),
   });
-  // A good login redirects to the account page; a bad one renders the login form again.
-  if (!response.ok || !response.url.includes('/portal/account')) {
-    throw new Error('GymMaster login failed');
-  }
+  if (!response.ok) throw new Error(`GymMaster login failed with ${response.status}`);
+  return isGymMasterSignedIn(response.url, subdomain);
 };
 
-const readCredentials = async (): Promise<GymMasterCredentials> => {
-  const stored = await getItemAsync(credentialsKey);
-  if (!stored) throw new Error('GymMaster is not connected');
-  return JSON.parse(stored) as GymMasterCredentials;
-};
+export const gymMasterSubdomain = async () => (await store.read())?.subdomain ?? null;
 
-/** Logs in once to check the details, then stores them. Rejected details are never saved. */
-export const connectGymMaster = async (credentials: GymMasterCredentials) => {
-  // The subdomain becomes part of a URL host, so only a bare DNS label is accepted.
-  if (!/^[a-z0-9-]+$/i.test(credentials.subdomain)) throw new Error('Gym subdomain is not valid');
-  await login(credentials);
-  await setItemAsync(credentialsKey, JSON.stringify(credentials));
-};
+export const gymMasterStatus = store.status;
 
-export const isGymMasterConnected = async () => (await getItemAsync(credentialsKey)) !== null;
+export const isGymMasterConnected = store.isConnected;
 
-export const disconnectGymMaster = () => deleteItemAsync(credentialsKey);
+export const disconnectGymMaster = store.clear;
 
 export const normalizeVisit = (visit: Visit): ExternalActivity => ({
   source: 'gymmaster',
@@ -66,27 +78,47 @@ const isVisitPage = (value: unknown): value is VisitPage => {
 const isJson = (response: Response) =>
   response.headers.get('content-type')?.includes('application/json') ?? false;
 
+const visitPageUrl = (subdomain: string, startDate: string, page: number) =>
+  `${portalUrl(subdomain)}/account/visithistory/list?page=${page}&startdate=${startDate}&enddate=`;
+
+/** Signs in again, or marks the login expired when the portal no longer accepts it. */
+const renewSession = async (credentials: GymMasterCredentials) => {
+  if (await login(credentials)) return;
+  await store.expire();
+  throw new SignInExpiredError('GymMaster');
+};
+
+/** Reads one page of visits, signing in again once when the portal answers with its login page. */
+const fetchVisitPage = async (credentials: GymMasterCredentials, startDate: string, page: number) => {
+  const url = visitPageUrl(credentials.subdomain, startDate, page);
+  let response = await fetch(url, { credentials: 'include' });
+  if (response.ok && !isJson(response)) {
+    await renewSession(credentials);
+    response = await fetch(url, { credentials: 'include' });
+  }
+  if (!response.ok || !isJson(response)) throw new Error(`GymMaster visit request failed with ${response.status}`);
+  const json: unknown = await response.json();
+  if (!isVisitPage(json)) throw new Error('GymMaster visit response has an unexpected shape');
+  if (json.error) throw new Error(`GymMaster visit request failed: ${json.error}`);
+  return json;
+};
+
+/** Checks the login with the portal, then stores it. Rejected details are never saved. */
+export const connectGymMaster = async (credentials: GymMasterCredentials) => {
+  checkSubdomain(credentials.subdomain);
+  if (!(await login(credentials))) throw new Error('GymMaster did not accept that email and password');
+  await store.write(credentials);
+};
+
 /** Pulls every granted visit from the local date of `since` onward, 20 per page. */
 export const fetchSince = async (since: Date): Promise<ExternalActivity[]> => {
-  const credentials = await readCredentials();
+  const credentials = await store.read();
+  if (!credentials) throw new Error('GymMaster is not connected');
   const startDate = toLocalDateString(since);
-  const pageUrl = (page: number) =>
-    `${portalUrl(credentials.subdomain)}/account/visithistory/list?page=${page}&startdate=${startDate}&enddate=`;
   const activities: ExternalActivity[] = [];
 
   for (let page = 1, pageCount = 1; page <= pageCount; page += 1) {
-    let response = await fetch(pageUrl(page), { credentials: 'include' });
-    if (!isJson(response)) {
-      // An expired session gets the login page as HTML instead of JSON.
-      await login(credentials);
-      response = await fetch(pageUrl(page), { credentials: 'include' });
-    }
-    if (!response.ok || !isJson(response)) {
-      throw new Error(`GymMaster visit request failed with ${response.status}`);
-    }
-    const json: unknown = await response.json();
-    if (!isVisitPage(json)) throw new Error('GymMaster visit response has an unexpected shape');
-    if (json.error) throw new Error(`GymMaster visit request failed: ${json.error}`);
+    const json = await fetchVisitPage(credentials, startDate, page);
     pageCount = json.pagecount;
     activities.push(...json.visits.filter((visit) => visit.status === 'Granted').map(normalizeVisit));
   }

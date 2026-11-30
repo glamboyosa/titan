@@ -37,8 +37,9 @@ const range = (min: number, max: number, path: string) => {
 
 const localDate = (value: unknown, path: string) => {
   const date = text(value, path);
-  // Round-tripping through Date catches impossible days such as 2026-02-30.
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) {
+  // Round-tripping through Date catches impossible days such as 2026-02-30 and months such as 13.
+  const parsed = new Date(`${date}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) {
     fail(path, 'is not a YYYY-MM-DD date');
   }
   return date;

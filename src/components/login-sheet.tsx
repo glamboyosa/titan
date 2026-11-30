@@ -1,0 +1,129 @@
+import { useEffect, useRef } from 'react';
+import { Modal, Pressable, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+
+import { Text } from '@/components/ui/text';
+import { useTheme } from '@/theme/theme-provider';
+import { border, minTouch, space } from '@/theme/tokens';
+
+/** One page of the login flow: its address, its HTML once loaded, and the fields of a form on it. */
+export type LoginPage = { url: string; html?: string; form?: Record<string, string> };
+
+type Props<T> = {
+  title: string;
+  /** The service's sign-in page; null keeps the sheet closed. */
+  url: string | null;
+  /** Returns what the app needs from a page (a code, a ticket, proof of sign-in), or null to keep going. */
+  capture: (page: LoginPage) => T | null;
+  /** Also hands back the fields of the page's forms, for services with no tokens to keep. */
+  withForms?: boolean;
+  onCapture: (value: T) => void;
+  onClose: () => void;
+};
+
+// Runs after every page load and hands the page back, for flows that put the result in the page body.
+const reportPage = `window.ReactNativeWebView.postMessage(JSON.stringify({ url: location.href, html: document.documentElement.outerHTML }));`;
+
+// Reports a form's fields as they change (typing or autofill) and on submit, so a script-driven
+// submit that fires no submit event is still covered. It goes in both before and after load:
+// Android runs the early injection from onPageStarted, which can land on the outgoing document.
+// The flag keeps iOS, where both run on the same document, from listening twice.
+const reportForms = `if (!window.titanReportsForms) { window.titanReportsForms = true; ['change', 'submit'].forEach(function (type) {
+  document.addEventListener(type, function (event) {
+    var target = event.target;
+    var formElement = target instanceof HTMLFormElement ? target : target && target.form;
+    if (!formElement) return;
+    var form = {};
+    new FormData(formElement).forEach(function (value, key) { if (typeof value === 'string') form[key] = value; });
+    window.ReactNativeWebView.postMessage(JSON.stringify({ url: location.href, form: form }));
+  }, true);
+}); } true;`;
+
+const isStringRecord = (value: unknown): value is Record<string, string> =>
+  typeof value === 'object' && value !== null && Object.values(value).every((field) => typeof field === 'string');
+
+/**
+ * Opens a service's own sign-in page and closes as soon as a page in the flow yields what
+ * `capture` looks for. Navigations that yield it are stopped before they load, so a redirect to
+ * a callback address or a one-time ticket never reaches the service's own app.
+ */
+export const LoginSheet = <T,>({ title, url, capture, withForms, onCapture, onClose }: Props<T>) => {
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const captured = useRef(false);
+
+  // Each opening starts a new sign-in. Reset here, not in Modal's onShow: on iOS that fires after
+  // the web view has already asked about its first load, which a stale flag would block.
+  useEffect(() => {
+    if (url !== null) captured.current = false;
+  }, [url]);
+
+  const check = (page: LoginPage) => {
+    if (captured.current) return true;
+    const value = capture(page);
+    if (value === null) return false;
+    captured.current = true;
+    onCapture(value);
+    return true;
+  };
+
+  const onMessage = (event: WebViewMessageEvent) => {
+    let message: Record<string, unknown>;
+    try {
+      message = JSON.parse(event.nativeEvent.data);
+    } catch {
+      // A page's own scripts can post to the bridge too; anything that isn't ours is ignored.
+      return;
+    }
+    const { url: pageUrl, html, form } = message ?? {};
+    if (typeof pageUrl !== 'string') return;
+    if (typeof html === 'string') check({ url: pageUrl, html });
+    if (isStringRecord(form)) check({ url: pageUrl, form });
+  };
+
+  return (
+    <Modal
+      visible={url !== null}
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={onClose}>
+      <View style={{ flex: 1, backgroundColor: colors.paper, paddingBottom: insets.bottom }}>
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            paddingLeft: space.lg,
+            borderBottomWidth: border.heavy,
+            borderColor: colors.ink,
+          }}>
+          <Text variant="display" size="sm">
+            {title}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={onClose}
+            style={{ minHeight: minTouch + space.md, justifyContent: 'center', paddingHorizontal: space.lg }}>
+            <Text variant="label" tone="ink">
+              Cancel
+            </Text>
+          </Pressable>
+        </View>
+        {url !== null && (
+          <WebView
+            source={{ uri: url }}
+            // Each sign-in starts clean, so a session left from an earlier one can't skip the form.
+            incognito
+            injectedJavaScriptBeforeContentLoaded={withForms ? reportForms : undefined}
+            injectedJavaScript={`${withForms ? reportForms : ''}${reportPage} true;`}
+            onMessage={onMessage}
+            onShouldStartLoadWithRequest={(request) => !check({ url: request.url })}
+            onNavigationStateChange={(state) => check({ url: state.url })}
+            style={{ flex: 1, backgroundColor: colors.paper }}
+          />
+        )}
+      </View>
+    </Modal>
+  );
+};

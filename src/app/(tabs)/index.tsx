@@ -82,6 +82,8 @@ const TodayScreen = () => {
   if (!training || !block || !today || !day || !weekStart) return <Screen title="Today" subtitle="" />;
 
   const todayPlan = dayPlan(block, today, training.away);
+  // Blocks start on Mondays, so one block plans the whole week on screen.
+  const weekBlock = training.blockFor(weekStart) ?? block;
   const inBlock = todayPlan.kind !== 'outside';
 
   return (
@@ -91,7 +93,7 @@ const TodayScreen = () => {
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
       subtitle={inBlock ? `${block.name} · ${todayPlan.phase.note}` : block.name}>
       <WeekStrip
-        block={block}
+        block={weekBlock}
         away={training.away}
         weekStart={weekStart}
         today={today}
@@ -101,7 +103,7 @@ const TodayScreen = () => {
       />
       <DayCard
         key={day}
-        plan={dayPlan(block, day, training.away)}
+        plan={dayPlan(weekBlock, day, training.away)}
         dateLabel={day === today ? 'Today' : formatDay(day)}
         onStart={day <= today ? () => router.push({ pathname: '/session/[date]', params: { date: day } }) : undefined}
       />

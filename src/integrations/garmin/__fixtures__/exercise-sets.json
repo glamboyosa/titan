@@ -1,0 +1,58 @@
+{
+  "activityId": 1001,
+  "exerciseSets": [
+    {
+      "exercises": [
+        { "probability": 12.5, "category": "BENCH_PRESS", "name": "DUMBBELL_BENCH_PRESS" },
+        { "probability": 87.5, "category": "BENCH_PRESS", "name": "INCLINE_DUMBBELL_BENCH_PRESS" }
+      ],
+      "duration": 41.2,
+      "repetitionCount": 8,
+      "weight": 22000.0,
+      "setType": "ACTIVE",
+      "startTime": "2025-03-03T18:02:10.0",
+      "wktStepIndex": null,
+      "messageIndex": 0
+    },
+    {
+      "exercises": [],
+      "duration": 120.0,
+      "repetitionCount": null,
+      "weight": null,
+      "setType": "REST",
+      "startTime": "2025-03-03T18:02:51.0",
+      "wktStepIndex": null,
+      "messageIndex": 1
+    },
+    {
+      "exercises": [{ "probability": 100.0, "category": "CALF_RAISE", "name": "STANDING_CALF_RAISE" }],
+      "duration": 35.0,
+      "repetitionCount": 15,
+      "weight": 61235.0,
+      "setType": "ACTIVE",
+      "startTime": "2025-03-03T18:05:00.0",
+      "wktStepIndex": null,
+      "messageIndex": 2
+    },
+    {
+      "exercises": [{ "probability": 100.0, "category": "PULL_UP", "name": "WEIGHTED_PULL_UP" }],
+      "duration": 30.0,
+      "repetitionCount": 6,
+      "weight": null,
+      "setType": "ACTIVE",
+      "startTime": "2025-03-03T18:08:00.0",
+      "wktStepIndex": null,
+      "messageIndex": 3
+    },
+    {
+      "exercises": [{ "probability": 100.0, "category": "CRUNCH", "name": null }],
+      "duration": 5.0,
+      "repetitionCount": 0,
+      "weight": null,
+      "setType": "ACTIVE",
+      "startTime": "2025-03-03T18:10:00.0",
+      "wktStepIndex": null,
+      "messageIndex": 4
+    }
+  ]
+}

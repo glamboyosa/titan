@@ -44,8 +44,8 @@ describe('validateBlock', () => {
     expect(() => validateBlock(draft({ startDate: '2026-11-17' }))).toThrow('startDate is not a Monday');
   });
 
-  it('rejects an impossible date', () => {
-    expect(() => validateBlock(draft({ startDate: '2026-02-30' }))).toThrow('startDate is not a YYYY-MM-DD date');
+  it.each(['2026-02-30', '2026-13-01'])('rejects the impossible date %s', (startDate) => {
+    expect(() => validateBlock(draft({ startDate }))).toThrow('startDate is not a YYYY-MM-DD date');
   });
 
   it.each([0, 8, 2.5])('rejects weekday %s', (weekday) => {

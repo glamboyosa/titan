@@ -2,11 +2,12 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { titanBuild } from '@/data/titan-build';
 import type { Away, Block, Evidence, LocalDate, LoggedRun, RunType } from '@/data/types';
+import type { RecapEvidence, VolumeSet } from '@/data/volume';
 import type { ActivitySource } from '@/integrations/types';
 
 export const databaseName = 'titan.db';
 
-const schemaVersion = 2;
+const schemaVersion = 3;
 
 /**
  * Runs once per launch before any screen reads the database (SQLiteProvider `onInit`).
@@ -78,21 +79,28 @@ export const initializeDatabase = async (db: SQLiteDatabase) => {
         );
       `);
     }
+    if (row.user_version < 3) {
+      // Blocks now take over by date, so several can be scheduled at once and none is flagged active.
+      await db.execAsync(`
+        DROP INDEX blocks_one_active;
+        ALTER TABLE blocks DROP COLUMN active;
+      `);
+    }
     await db.execAsync(`PRAGMA user_version = ${schemaVersion}`);
   });
 };
 
-export const getActiveBlock = async (db: SQLiteDatabase): Promise<Block | null> => {
-  const row = await db.getFirstAsync<{ definition: string }>('SELECT definition FROM blocks WHERE active = 1');
-  return row ? (JSON.parse(row.definition) as Block) : null;
-};
+/** Every block, the most recently accepted first, so its exercises win in the volume catalog. */
+export const listBlocks = async (db: SQLiteDatabase) =>
+  (await db.getAllAsync<{ definition: string }>('SELECT definition FROM blocks ORDER BY rowid DESC')).map(
+    (row) => JSON.parse(row.definition) as Block,
+  );
 
-/** Saves a block as the only active one. Earlier blocks stay stored, inactive. */
-export const activateBlock = (db: SQLiteDatabase, block: Block) =>
-  db.withTransactionAsync(async () => {
-    await db.runAsync('UPDATE blocks SET active = 0 WHERE active = 1');
-    await db.runAsync('INSERT INTO blocks (id, definition, active) VALUES (?, ?, 1)', block.id, JSON.stringify(block));
-  });
+/** Schedules a block. It takes over on its start date; see `blockOn`. */
+export const addBlock = (db: SQLiteDatabase, block: Block) =>
+  db.runAsync('INSERT INTO blocks (id, definition) VALUES (?, ?)', block.id, JSON.stringify(block));
+
+export const deleteBlock = (db: SQLiteDatabase, id: string) => db.runAsync('DELETE FROM blocks WHERE id = ?', id);
 
 export const listAway = (db: SQLiteDatabase) =>
   db.getAllAsync<Away>('SELECT id, start_date AS startDate, end_date AS endDate, note FROM away ORDER BY start_date');
@@ -141,6 +149,68 @@ export const lastSessionSets = async (db: SQLiteDatabase, exercise: string, befo
   );
 };
 
+export type SetRecord = VolumeSet & { completedAt: string };
+
+/** Sets from both sources between two dates, inclusive, in the order they were done. */
+export const listSetsBetween = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>
+  db.getAllAsync<SetRecord>(
+    `SELECT date, exercise, weight_kg AS weightKg, reps, source, completed_at AS completedAt
+     FROM set_logs WHERE date BETWEEN ? AND ? ORDER BY completed_at`,
+    from,
+    to,
+  );
+
+/** Earlier Titan sets of these exercises: the history a session's PRs are measured against. */
+export const listTitanSetsBefore = async (db: SQLiteDatabase, before: LocalDate, exercises: string[]) => {
+  if (exercises.length === 0) return [];
+  return db.getAllAsync<VolumeSet>(
+    `SELECT date, exercise, weight_kg AS weightKg, reps, source FROM set_logs
+     WHERE source = 'titan' AND date < ? AND exercise IN (${exercises.map(() => '?').join(', ')})`,
+    before,
+    ...exercises,
+  );
+};
+
+/** Dates with sets logged in Titan before `before`, newest first. */
+export const listTitanDatesBefore = async (db: SQLiteDatabase, before: LocalDate) =>
+  (
+    await db.getAllAsync<{ date: LocalDate }>(
+      "SELECT DISTINCT date FROM set_logs WHERE source = 'titan' AND date < ? ORDER BY date DESC",
+      before,
+    )
+  ).map((row) => row.date);
+
+/**
+ * Replaces one day's imported Garmin sets, so a second import never doubles them. A day already
+ * logged in Titan keeps only its Titan sets, even when it was logged after an earlier import: the watch
+ * would have recorded the same session.
+ * Returns how many sets went in.
+ */
+export const replaceGarminSets = async (
+  db: SQLiteDatabase,
+  date: LocalDate,
+  sets: (Omit<SetLog, 'id'> & { completedAt: string })[],
+) => {
+  await db.runAsync("DELETE FROM set_logs WHERE source = 'garmin' AND date = ?", date);
+  const titan = await db.getFirstAsync<{ count: number }>(
+    "SELECT COUNT(*) AS count FROM set_logs WHERE source = 'titan' AND date = ?",
+    date,
+  );
+  if (titan && titan.count > 0) return 0;
+  for (const set of sets) {
+    await db.runAsync(
+      "INSERT INTO set_logs (date, exercise, set_index, weight_kg, reps, completed_at, source) VALUES (?, ?, ?, ?, ?, ?, 'garmin')",
+      date,
+      set.exercise,
+      set.setIndex,
+      set.weightKg,
+      set.reps,
+      set.completedAt,
+    );
+  }
+  return sets.length;
+};
+
 export const insertSet = (db: SQLiteDatabase, set: Omit<SetLog, 'id'> & { date: LocalDate }) =>
   db.runAsync(
     "INSERT INTO set_logs (date, exercise, set_index, weight_kg, reps, completed_at, source) VALUES (?, ?, ?, ?, ?, ?, 'titan')",
@@ -186,6 +256,17 @@ export const upsertEvidence = (db: SQLiteDatabase, evidence: Evidence) =>
     evidence.durationMin,
     evidence.distanceKm,
   );
+
+export const listEvidenceBetween = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>
+  db.getAllAsync<RecapEvidence>('SELECT date, source, kind FROM evidence WHERE date BETWEEN ? AND ?', from, to);
+
+/** Years with any sets or evidence, newest first. GymMaster visits can reach back years. */
+export const listRecapYears = async (db: SQLiteDatabase) =>
+  (
+    await db.getAllAsync<{ year: string }>(
+      'SELECT DISTINCT substr(date, 1, 4) AS year FROM (SELECT date FROM set_logs UNION SELECT date FROM evidence) ORDER BY year DESC',
+    )
+  ).map((row) => row.year);
 
 /** The "Ran today?" tick: one manual run per day, keyed by its date, with the type the user chose. */
 export const tickRun = (db: SQLiteDatabase, date: LocalDate, runType: RunType) =>
