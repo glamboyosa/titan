@@ -19,6 +19,8 @@ const RootStack = () => {
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.paper } }}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="session/[date]" options={{ presentation: 'fullScreenModal' }} />
+        <Stack.Screen name="summary/[date]" options={{ presentation: 'fullScreenModal' }} />
+        <Stack.Screen name="recap" />
       </Stack>
     </>
   );

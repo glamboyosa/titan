@@ -98,25 +98,27 @@ const isGarminActivity = (value: unknown): value is GarminActivity => {
   );
 };
 
-const fetchPage = (accessToken: string, startDate: string, start: number) =>
-  fetch(
-    `${apiUrl}/activitylist-service/activities/search/activities?startDate=${startDate}&start=${start}&limit=${pageSize}`,
-    { headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` } },
-  );
+/**
+ * GETs a Personal API path with a bearer token. Deleting the key in Garmin Connect kills its
+ * tokens early, so a 401 gets one fresh exchange to tell whether the key still works.
+ */
+const garminGet = async (path: string) => {
+  const request = (token: GarminToken) =>
+    fetch(`${apiUrl}${path}`, { headers: { Accept: 'application/json', Authorization: `Bearer ${token.accessToken}` } });
+  const response = await request(await getToken());
+  if (response.status !== 401) return response;
+  return request(await exchangeKey(await readApiKey()));
+};
 
 /** Pulls every activity from the local date of `since` onward. Garmin filters by whole days. */
 export const fetchSince = async (since: Date): Promise<ExternalActivity[]> => {
   const startDate = toLocalDateString(since);
-  let token = await getToken();
   const activities: ExternalActivity[] = [];
 
   for (let start = 0; ; start += pageSize) {
-    let response = await fetchPage(token.accessToken, startDate, start);
-    if (response.status === 401) {
-      // Deleting the key in Garmin Connect kills its tokens early; a fresh exchange tells us if the key still works.
-      token = await exchangeKey(await readApiKey());
-      response = await fetchPage(token.accessToken, startDate, start);
-    }
+    const response = await garminGet(
+      `/activitylist-service/activities/search/activities?startDate=${startDate}&start=${start}&limit=${pageSize}`,
+    );
     if (!response.ok) throw new Error(`Garmin activities request failed with ${response.status}`);
     const json: unknown = await response.json();
     if (!Array.isArray(json) || !json.every(isGarminActivity)) {
@@ -125,4 +127,14 @@ export const fetchSince = async (since: Date): Promise<ExternalActivity[]> => {
     activities.push(...json.map(normalizeGarminActivity));
     if (json.length < pageSize) return activities;
   }
+};
+
+/**
+ * The sets a watch recorded in one strength activity, as Garmin Connect's exercise-sets JSON.
+ * Garmin's Personal API client doesn't list this path, so it may not be served there.
+ */
+export const fetchExerciseSets = async (activityId: string): Promise<unknown> => {
+  const response = await garminGet(`/activity-service/activity/${activityId}/exerciseSets`);
+  if (!response.ok) throw new Error(`Garmin exercise sets request failed with ${response.status}`);
+  return response.json();
 };

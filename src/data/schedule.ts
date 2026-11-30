@@ -8,6 +8,9 @@ const toUtc = (date: LocalDate) => {
   return Date.UTC(year, month - 1, day);
 };
 
+/** Checks a route parameter before it is used as a date. */
+export const isLocalDate = (value: unknown): value is LocalDate => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+
 export const toLocalDate = (date: Date): LocalDate =>
   [date.getFullYear(), date.getMonth() + 1, date.getDate()]
     .map((part, index) => String(part).padStart(index === 0 ? 4 : 2, '0'))
