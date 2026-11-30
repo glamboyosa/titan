@@ -25,7 +25,7 @@ export const paceOf = (run: { durationMin: number | null; distanceKm: number | n
   run.durationMin && run.distanceKm ? run.durationMin / run.distanceKm : null;
 
 const median = (values: number[]) => {
-  const sorted = values.toSorted((a, b) => a - b);
+  const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 };

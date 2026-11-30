@@ -32,6 +32,7 @@
       {
         "allowAsProps": true
       }
-    ]
+    ],
+    "unicorn/no-array-sort": "off"
   }
 }

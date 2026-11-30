@@ -87,7 +87,7 @@ export const syncActivities = async (db: SQLiteDatabase, now = new Date()) => {
   }
   const pulledRuns = activities
     .filter((activity) => activity.kind === 'run' && (activity.durationMin ?? 0) < longRunMinutes)
-    .toSorted((a, b) => b.startedAt.localeCompare(a.startedAt))
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
     .slice(0, paceHistorySize);
   for (const run of pulledRuns) {
     const pace = paceOf({ durationMin: run.durationMin ?? null, distanceKm: run.distanceKm ?? null });
