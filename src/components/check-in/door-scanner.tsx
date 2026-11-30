@@ -46,7 +46,15 @@ export const DoorScanner = ({ onClose }: { onClose: () => void }) => {
       await Linking.openURL(data);
       setOutcome({ kind: 'handed-off', reason: `GymMaster replied ${reply.status}: ${reply.body.slice(0, 600) || '(empty)'}` });
     } catch (caught) {
-      setOutcome({ kind: 'error', message: caught instanceof Error ? caught.message : String(caught) });
+      // Titan's own try failed before GymMaster could answer (no login, refused login, no signal):
+      // the official app may still get the member in.
+      const reason = caught instanceof Error ? caught.message : String(caught);
+      try {
+        await Linking.openURL(data);
+        setOutcome({ kind: 'handed-off', reason });
+      } catch {
+        setOutcome({ kind: 'error', message: reason });
+      }
     }
   };
 

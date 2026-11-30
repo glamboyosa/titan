@@ -1,4 +1,4 @@
-import { connectionStore, SignInExpiredError } from '@/integrations/connection';
+import { connectionStore, type ConnectionStatus } from '@/integrations/connection';
 import { logSync } from '@/integrations/sync-log';
 import { toLocalDateString, type ExternalActivity } from '@/integrations/types';
 
@@ -53,9 +53,15 @@ const login = async ({ subdomain, email, password }: GymMasterCredentials) => {
 
 export const gymMasterSubdomain = async () => (await store.read())?.subdomain ?? null;
 
-export const gymMasterStatus = store.status;
+/**
+ * Connected for as long as the login is stored. Titan holds the password, so a refused sign-in is
+ * a failed sync to retry next time, never a reason to stop: the portal turns logins down now and
+ * then, and the user asked never to have to sign in again. An expired marker an older build left
+ * behind is ignored.
+ */
+export const gymMasterStatus = async (): Promise<ConnectionStatus> => ((await store.read()) ? 'connected' : 'disconnected');
 
-export const isGymMasterConnected = store.isConnected;
+export const isGymMasterConnected = async () => (await gymMasterStatus()) === 'connected';
 
 export const disconnectGymMaster = store.clear;
 
@@ -92,11 +98,10 @@ const readJson = async (response: Response): Promise<unknown> => {
 const visitPageUrl = (subdomain: string, startDate: string, page: number) =>
   `${portalUrl(subdomain)}/account/visithistory/list?page=${page}&startdate=${startDate}&enddate=`;
 
-/** Signs in again, or marks the login expired when the portal no longer accepts it. */
+/** Signs in again; a refusal fails this sync only, and the next sync tries again. */
 const renewSession = async (credentials: GymMasterCredentials) => {
   if (await login(credentials)) return;
-  await store.expire();
-  throw new SignInExpiredError('GymMaster');
+  throw new Error('GymMaster turned down the saved login. Titan will try again on the next sync; if you changed your password, disconnect and connect again in Settings');
 };
 
 /** Reads one page of visits, signing in again once when the portal answers with its login page. */

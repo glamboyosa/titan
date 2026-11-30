@@ -2,12 +2,15 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 import {
   connectGymMaster,
+  disconnectGymMaster,
   fetchSince,
   gymMasterSignInUrl,
   gymMasterStatus,
+  isGymMasterConnected,
   isGymMasterSignedIn,
   readGymMasterForm,
 } from '@/integrations/gymmaster';
+import { setItemAsync } from '@/integrations/secure-storage';
 import { fakeResponse, mockFetch } from '@/integrations/test-utils';
 
 jest.mock('@/integrations/sync-log', () => ({ logSync: jest.fn() }));
@@ -136,11 +139,27 @@ describe('GymMaster fetchSince', () => {
     expect(await gymMasterStatus()).toBe('connected');
   });
 
-  it('asks for a new sign-in when the stored password no longer works', async () => {
+  it('fails the sync but stays connected when the portal turns the saved login down', async () => {
     mockFetch().mockResolvedValueOnce(loginPage()).mockResolvedValueOnce(loginPage());
 
-    await expect(fetchSince(new Date(2026, 10, 1))).rejects.toThrow('sign in again');
-    expect(await gymMasterStatus()).toBe('expired');
+    await expect(fetchSince(new Date(2026, 10, 1))).rejects.toThrow('try again on the next sync');
+    expect(await gymMasterStatus()).toBe('connected');
+
+    // The next sync signs in again and gets the visits.
+    mockFetch()
+      .mockResolvedValueOnce(loginPage())
+      .mockResolvedValueOnce(accountPage())
+      .mockResolvedValueOnce(visitPage([visit('2026-11-27T16:08:21.277674')]));
+    await expect(fetchSince(new Date(2026, 10, 1))).resolves.toHaveLength(1);
+  });
+
+  it('stays connected when an older build left a signed-out marker', async () => {
+    await setItemAsync('gymmaster.expired', 'true');
+    expect(await gymMasterStatus()).toBe('connected');
+    expect(await isGymMasterConnected()).toBe(true);
+
+    await disconnectGymMaster();
+    expect(await isGymMasterConnected()).toBe(false);
   });
 
   it('stops when a fresh session still gets HTML back', async () => {
