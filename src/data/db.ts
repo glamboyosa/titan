@@ -87,6 +87,13 @@ export const getActiveBlock = async (db: SQLiteDatabase): Promise<Block | null> 
   return row ? (JSON.parse(row.definition) as Block) : null;
 };
 
+/** Saves a block as the only active one. Earlier blocks stay stored, inactive. */
+export const activateBlock = (db: SQLiteDatabase, block: Block) =>
+  db.withTransactionAsync(async () => {
+    await db.runAsync('UPDATE blocks SET active = 0 WHERE active = 1');
+    await db.runAsync('INSERT INTO blocks (id, definition, active) VALUES (?, ?, 1)', block.id, JSON.stringify(block));
+  });
+
 export const listAway = (db: SQLiteDatabase) =>
   db.getAllAsync<Away>('SELECT id, start_date AS startDate, end_date AS endDate, note FROM away ORDER BY start_date');
 

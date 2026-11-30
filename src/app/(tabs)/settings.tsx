@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { TextInput, View } from 'react-native';
 
+import { hasOpenAIKey, removeOpenAIKey, saveOpenAIKey } from '@/ai/openai-key';
 import { Screen } from '@/components/screen';
 import { Button } from '@/components/ui/button';
 import { Rule } from '@/components/ui/rule';
@@ -36,11 +37,13 @@ type ConnectionProps = {
   name: string;
   isConnected: () => Promise<boolean>;
   disconnect: () => Promise<void>;
+  /** What the phone stores: a login connects, a key is only set. */
+  credential?: 'login' | 'key';
   /** Renders the connect controls; call `onConnected` once credentials are stored. */
   children: (onConnected: () => void) => ReactNode;
 };
 
-const Connection = ({ name, isConnected, disconnect, children }: ConnectionProps) => {
+const Connection = ({ name, isConnected, disconnect, credential = 'login', children }: ConnectionProps) => {
   const { colors } = useTheme();
   const [connected, setConnected] = useState<boolean | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -50,7 +53,11 @@ const Connection = ({ name, isConnected, disconnect, children }: ConnectionProps
     attempt(async () => setConnected(await isConnected()));
   }, [attempt, isConnected]);
 
-  const status = connected === null ? 'Checking' : connected ? 'Connected' : 'Not connected';
+  const copy =
+    credential === 'key'
+      ? { on: 'Key set', off: 'No key', remove: 'Remove key' }
+      : { on: 'Connected', off: 'Not connected', remove: 'Disconnect' };
+  const status = connected === null ? 'Checking' : connected ? copy.on : copy.off;
 
   return (
     <View style={{ gap: space.md }}>
@@ -69,14 +76,14 @@ const Connection = ({ name, isConnected, disconnect, children }: ConnectionProps
       {connected &&
         (confirming ? (
           <View style={{ gap: space.sm }}>
-            <Text>Forget the {name} login on this phone?</Text>
+            <Text>Forget the {name} {credential} on this phone?</Text>
             <View style={{ flexDirection: 'row', gap: space.sm }}>
               <View style={{ flex: 1 }}>
                 <Button label="Cancel" variant="secondary" onPress={() => setConfirming(false)} />
               </View>
               <View style={{ flex: 1 }}>
                 <Button
-                  label="Disconnect"
+                  label={copy.remove}
                   disabled={busy}
                   onPress={() =>
                     attempt(async () => {
@@ -90,7 +97,7 @@ const Connection = ({ name, isConnected, disconnect, children }: ConnectionProps
             </View>
           </View>
         ) : (
-          <Button label="Disconnect" variant="secondary" onPress={() => setConfirming(true)} />
+          <Button label={copy.remove} variant="secondary" onPress={() => setConfirming(true)} />
         ))}
       <ErrorText error={error} />
     </View>
@@ -222,6 +229,32 @@ const GymMasterConnect = ({ onConnected }: { onConnected: () => void }) => {
   );
 };
 
+const OpenAIKeyField = ({ onConnected }: { onConnected: () => void }) => {
+  const [apiKey, setApiKey] = useState('');
+  const { busy, error, attempt } = useAttempt();
+  const ready = apiKey.trim() !== '' && !busy;
+  const submit = () =>
+    ready &&
+    attempt(async () => {
+      await saveOpenAIKey(apiKey.trim());
+      onConnected();
+    });
+  return (
+    <View style={{ gap: space.md }}>
+      <Field
+        label="API key"
+        value={apiKey}
+        onChangeText={setApiKey}
+        secureTextEntry
+        returnKeyType="done"
+        onSubmitEditing={submit}
+      />
+      <Button label="Save key" disabled={!ready} onPress={submit} />
+      <ErrorText error={error} />
+    </View>
+  );
+};
+
 const SettingsScreen = () => (
   <Screen title="Settings">
     <Text variant="label" accessibilityRole="header">
@@ -237,6 +270,10 @@ const SettingsScreen = () => (
     <Rule />
     <Connection name="GymMaster" isConnected={isGymMasterConnected} disconnect={disconnectGymMaster}>
       {(onConnected) => <GymMasterConnect onConnected={onConnected} />}
+    </Connection>
+    <Rule />
+    <Connection name="OpenAI" credential="key" isConnected={hasOpenAIKey} disconnect={removeOpenAIKey}>
+      {(onConnected) => <OpenAIKeyField onConnected={onConnected} />}
     </Connection>
   </Screen>
 );

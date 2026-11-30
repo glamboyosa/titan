@@ -11,6 +11,7 @@ type Props = {
   value: number;
   step: number;
   min?: number;
+  max?: number;
   unit?: string;
   onChange: (value: number) => void;
 };
@@ -22,11 +23,12 @@ const round = (value: number) => Number(value.toFixed(2));
  * Thumb-sized −/+ control for weights and reps. Tapping the number types a value directly,
  * for big jumps such as a first session's starting weight.
  */
-export const Stepper = ({ label, value, step, min = 0, unit, onChange }: Props) => {
+export const Stepper = ({ label, value, step, min = 0, max = Infinity, unit, onChange }: Props) => {
   const { colors } = useTheme();
   const [typing, setTyping] = useState<string>();
   // Whole-number steps (reps, seconds) never take a fraction, even when typed.
-  const clean = (next: number) => Math.max(min, Number.isInteger(step) ? Math.round(next) : round(next));
+  const clean = (next: number) =>
+    Math.min(max, Math.max(min, Number.isInteger(step) ? Math.round(next) : round(next)));
   const change = (delta: number) => {
     setTyping(undefined);
     onChange(clean(value + delta));
@@ -42,25 +44,28 @@ export const Stepper = ({ label, value, step, min = 0, unit, onChange }: Props) 
 
   // Drawn as bars rather than glyphs: the display face has no true minus sign, so − and + never matched.
   const bar = { position: 'absolute' as const, backgroundColor: colors.ink };
-  const control = (delta: number, hint: string) => (
-    <PressScale
-      accessibilityRole="button"
-      accessibilityLabel={`${hint} ${label}`}
-      disabled={delta < 0 && value <= min}
-      onPress={() => change(delta)}
-      style={{
-        width: minTouch + 12,
-        height: minTouch + 12,
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderWidth: border.heavy,
-        borderColor: colors.ink,
-        opacity: delta < 0 && value <= min ? 0.3 : 1,
-      }}>
-      <View style={[bar, { width: 18, height: 3 }]} />
-      {delta > 0 && <View style={[bar, { width: 3, height: 18 }]} />}
-    </PressScale>
-  );
+  const control = (delta: number, hint: string) => {
+    const atLimit = delta < 0 ? value <= min : value >= max;
+    return (
+      <PressScale
+        accessibilityRole="button"
+        accessibilityLabel={`${hint} ${label}`}
+        disabled={atLimit}
+        onPress={() => change(delta)}
+        style={{
+          width: minTouch + 12,
+          height: minTouch + 12,
+          alignItems: 'center',
+          justifyContent: 'center',
+          borderWidth: border.heavy,
+          borderColor: colors.ink,
+          opacity: atLimit ? 0.3 : 1,
+        }}>
+        <View style={[bar, { width: 18, height: 3 }]} />
+        {delta > 0 && <View style={[bar, { width: 3, height: 18 }]} />}
+      </PressScale>
+    );
+  };
 
   return (
     <View style={{ gap: space.xs }}>
