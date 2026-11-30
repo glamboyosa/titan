@@ -1,4 +1,5 @@
 import { connectionStore, SignInExpiredError } from '@/integrations/connection';
+import { logSync } from '@/integrations/sync-log';
 import { toLocalDateString, type ActivityKind, type ExternalActivity } from '@/integrations/types';
 
 /**
@@ -179,25 +180,30 @@ const garminGet = async (path: string) => {
 /** Pulls every activity from the local date of `since` onward. Garmin filters by whole days. */
 export const fetchSince = async (since: Date): Promise<ExternalActivity[]> => {
   const startDate = toLocalDateString(since);
+  // Garmin's own clients always send both ends of the range.
+  const endDate = toLocalDateString(new Date());
   const activities: ExternalActivity[] = [];
 
   for (let start = 0; ; start += pageSize) {
     const response = await garminGet(
-      `/activitylist-service/activities/search/activities?startDate=${startDate}&start=${start}&limit=${pageSize}`,
+      `/activitylist-service/activities/search/activities?startDate=${startDate}&endDate=${endDate}&start=${start}&limit=${pageSize}`,
     );
     if (!response.ok) throw new Error(`Garmin activities request failed with ${response.status}`);
     const json: unknown = await response.json();
-    if (!Array.isArray(json) || !json.every(isGarminActivity)) {
-      throw new Error('Garmin activities response has an unexpected shape');
-    }
-    activities.push(...json.map(normalizeGarminActivity));
+    if (!Array.isArray(json)) throw new Error('Garmin activities response has an unexpected shape');
+    // One odd entry shouldn't stop the rest of the history, but a page with none readable means
+    // the format changed, and a quiet empty sync would mark those days as done.
+    const valid = json.filter(isGarminActivity);
+    if (json.length > 0 && valid.length === 0) throw new Error('Garmin activities response has an unexpected shape');
+    logSync('garmin', `offset ${start}: ${json.length} activities, ${json.length - valid.length} skipped`);
+    activities.push(...valid.map(normalizeGarminActivity));
     if (json.length < pageSize) return activities;
   }
 };
 
 /**
- * The sets a watch recorded in one strength activity, as Garmin Connect's exercise-sets JSON.
- * Garmin's Personal API client doesn't list this path, so it may not be served there.
+ * The sets a watch recorded in one strength activity, as Garmin Connect's exercise-sets JSON
+ * (python-garminconnect reads the same path).
  */
 export const fetchExerciseSets = async (activityId: string): Promise<unknown> => {
   const response = await garminGet(`/activity-service/activity/${activityId}/exerciseSets`);

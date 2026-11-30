@@ -1,12 +1,13 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { getSyncedOn, listRecentShortRuns, setSyncedOn, upsertEvidence } from '@/data/db';
+import { getSyncedOn, listRecentShortRuns, recordSyncFailure, recordSyncSuccess, setSyncedOn, upsertEvidence } from '@/data/db';
 import { classifyRun, longRunMinutes, paceOf } from '@/data/runs';
 import { addDays, startOfWeek } from '@/data/schedule';
 import type { Evidence, EvidenceKind, LocalDate } from '@/data/types';
 import * as garmin from '@/integrations/garmin';
 import * as gymmaster from '@/integrations/gymmaster';
 import * as strava from '@/integrations/strava';
+import { logSync } from '@/integrations/sync-log';
 import { toLocalDateString, type ActivityKind, type ActivitySource, type ExternalActivity } from '@/integrations/types';
 
 const clients: Record<
@@ -18,8 +19,11 @@ const clients: Record<
   gymmaster: { isConnected: gymmaster.isGymMasterConnected, fetchSince: gymmaster.fetchSince },
 };
 
-// The first sync reaches back far enough to give run classification a pace history.
-const firstSyncDays = 28;
+/**
+ * Where a source's first sync starts: before any watch or gym history an account is likely to
+ * hold, so past visits and activities count toward the recap and run pace history.
+ */
+export const historyStart = new Date(2015, 0, 1);
 const paceHistorySize = 20;
 
 // Walks, rides and other activities are not training evidence.
@@ -47,12 +51,15 @@ const localMidnight = (date: LocalDate) => {
   return new Date(year, month - 1, day);
 };
 
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 /**
- * Pulls new activities from every connected source into `evidence`. The sources filter by start
- * time, not upload time, so each one restarts at the start of this week, or a day before its last
- * sync if that is earlier: a run the watch uploads days later still lands in the week it counts
- * for. Upserts make the overlap harmless. A failing source keeps its old sync date and is
- * reported in `failed`, and the others still sync.
+ * Pulls new activities from every connected source into `evidence`. A source's first sync pulls
+ * its whole history. Later ones filter by start time, not upload time, so each restarts at the
+ * start of this week, or a day before its last sync if that is earlier: a run the watch uploads
+ * days later still lands in the week it counts for. Upserts make the overlap harmless. A failing
+ * source keeps its old sync date, so the next sync covers the same days again; it is reported in
+ * `failed` and recorded with its error, and the others still sync.
  */
 export const syncActivities = async (db: SQLiteDatabase, now = new Date()) => {
   const today = toLocalDateString(now);
@@ -60,17 +67,24 @@ export const syncActivities = async (db: SQLiteDatabase, now = new Date()) => {
 
   const results = await Promise.allSettled(
     sources.map(async (source) => {
-      const client = clients[source];
-      if (!(await client.isConnected())) return null;
-      const syncedOn = await getSyncedOn(db, source);
-      const weekStart = startOfWeek(today);
-      const sinceLastSync = syncedOn && addDays(syncedOn, -1);
-      const since = !sinceLastSync
-        ? addDays(today, -firstSyncDays)
-        : sinceLastSync < weekStart
-          ? sinceLastSync
-          : weekStart;
-      return { source, activities: await client.fetchSince(localMidnight(since)) };
+      try {
+        const client = clients[source];
+        if (!(await client.isConnected())) return null;
+        const syncedOn = await getSyncedOn(db, source);
+        const weekStart = startOfWeek(today);
+        const sinceLastSync = syncedOn && addDays(syncedOn, -1);
+        const since = !sinceLastSync
+          ? historyStart
+          : localMidnight(sinceLastSync < weekStart ? sinceLastSync : weekStart);
+        logSync(source, `start, since ${toLocalDateString(since)}`);
+        const activities = await client.fetchSince(since);
+        logSync(source, `fetched ${activities.length} activities`);
+        return { source, activities };
+      } catch (error) {
+        logSync(source, `failed: ${errorMessage(error)}`);
+        await recordSyncFailure(db, source, now.toISOString(), errorMessage(error));
+        throw error;
+      }
     }),
   );
 
@@ -96,11 +110,18 @@ export const syncActivities = async (db: SQLiteDatabase, now = new Date()) => {
   const recentPaces = [...history.values()];
 
   await db.withTransactionAsync(async () => {
-    for (const activity of activities) {
-      const evidence = toEvidence(activity, recentPaces);
-      if (evidence) await upsertEvidence(db, evidence);
+    for (const { source, activities: pulledActivities } of pulled) {
+      let imported = 0;
+      for (const activity of pulledActivities) {
+        const evidence = toEvidence(activity, recentPaces);
+        if (!evidence) continue;
+        await upsertEvidence(db, evidence);
+        imported += 1;
+      }
+      await setSyncedOn(db, source, today);
+      await recordSyncSuccess(db, source, now.toISOString(), imported);
+      logSync(source, `imported ${imported} items`);
     }
-    for (const { source } of pulled) await setSyncedOn(db, source, today);
   });
 
   return { failed };

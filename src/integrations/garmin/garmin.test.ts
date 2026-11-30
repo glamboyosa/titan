@@ -11,6 +11,8 @@ import {
 import { deleteItemAsync, getItemAsync, setItemAsync } from '@/integrations/secure-storage';
 import { fakeResponse, mockFetch, secondsFromNow } from '@/integrations/test-utils';
 
+jest.mock('@/integrations/sync-log', () => ({ logSync: jest.fn() }));
+
 jest.mock('@/integrations/secure-storage', () => {
   const memory = new Map<string, string>();
   return {
@@ -155,8 +157,26 @@ describe('Garmin fetchSince', () => {
     const activities = await fetchSince(new Date(2026, 10, 1, 23, 30));
 
     expect(activities).toHaveLength(101);
-    expect(fetchMock.mock.calls[0][0]).toContain('startDate=2026-11-01&start=0&limit=100');
+    expect(fetchMock.mock.calls[0][0]).toMatch(/startDate=2026-11-01&endDate=\d{4}-\d{2}-\d{2}&start=0&limit=100/);
     expect(fetchMock.mock.calls[1][0]).toContain('start=100');
+  });
+});
+
+describe('Garmin fetchSince with odd entries', () => {
+  it('skips an entry it cannot read and keeps the rest', async () => {
+    await storeToken(secondsFromNow(86400));
+    mockFetch().mockResolvedValueOnce(fakeResponse([activity(1), { activityId: 2, startTimeLocal: null }]));
+
+    const activities = await fetchSince(new Date(2026, 10, 1));
+
+    expect(activities.map((item) => item.externalId)).toEqual(['1']);
+  });
+
+  it('fails when no entry on a page can be read, rather than reporting an empty history', async () => {
+    await storeToken(secondsFromNow(86400));
+    mockFetch().mockResolvedValueOnce(fakeResponse([{ activityId: 2, startTimeLocal: null }]));
+
+    await expect(fetchSince(new Date(2026, 10, 1))).rejects.toThrow('unexpected shape');
   });
 });
 

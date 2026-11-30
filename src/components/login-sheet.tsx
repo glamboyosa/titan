@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Modal, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
@@ -19,6 +19,11 @@ type Props<T> = {
   capture: (page: LoginPage) => T | null;
   /** Also hands back the fields of the page's forms, for services with no tokens to keep. */
   withForms?: boolean;
+  /**
+   * True for a page outside the sign-in flow, where a service may land after login instead of
+   * returning to the consent page. The sheet goes back to `url` a couple of times, then offers Start over.
+   */
+  isDetour?: (url: string) => boolean;
   onCapture: (value: T) => void;
   onClose: () => void;
 };
@@ -49,16 +54,45 @@ const isStringRecord = (value: unknown): value is Record<string, string> =>
  * `capture` looks for. Navigations that yield it are stopped before they load, so a redirect to
  * a callback address or a one-time ticket never reaches the service's own app.
  */
-export const LoginSheet = <T,>({ title, url, capture, withForms, onCapture, onClose }: Props<T>) => {
+export const LoginSheet = <T,>({ title, url, capture, withForms, isDetour, onCapture, onClose }: Props<T>) => {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const webView = useRef<ComponentRef<typeof WebView>>(null);
   const captured = useRef(false);
+  const resumes = useRef(0);
+  const [strayed, setStrayed] = useState(false);
+  const [openedUrl, setOpenedUrl] = useState(url);
 
   // Each opening starts a new sign-in. Reset here, not in Modal's onShow: on iOS that fires after
   // the web view has already asked about its first load, which a stale flag would block.
   useEffect(() => {
-    if (url !== null) captured.current = false;
+    if (url === null) return;
+    captured.current = false;
+    resumes.current = 0;
   }, [url]);
+  if (url !== openedUrl) {
+    setOpenedUrl(url);
+    setStrayed(false);
+  }
+
+  // Keeps the web view's sign-in session, so a signed-in user goes straight to the consent step.
+  const startOver = () => {
+    if (url) webView.current?.injectJavaScript(`window.location.replace(${JSON.stringify(url)}); true;`);
+  };
+
+  const onLoad = (pageUrl: string) => {
+    // Host and path only: queries can carry codes and tickets.
+    if (__DEV__) console.log(`[login ${title}] ${pageUrl.split(/[?#]/)[0]}`);
+    if (!isDetour?.(pageUrl)) return;
+    // A cookie-banner link before login and a dashboard landing after it are two detours; a third
+    // likely means the service keeps sending the user away, so the choice goes to them.
+    if (resumes.current >= 2) {
+      setStrayed(true);
+      return;
+    }
+    resumes.current += 1;
+    startOver();
+  };
 
   const check = (page: LoginPage) => {
     if (captured.current) return true;
@@ -102,6 +136,20 @@ export const LoginSheet = <T,>({ title, url, capture, withForms, onCapture, onCl
           <Text variant="display" size="sm">
             {title}
           </Text>
+          <View style={{ flex: 1 }} />
+          {strayed && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setStrayed(false);
+                startOver();
+              }}
+              style={{ minHeight: minTouch + space.md, justifyContent: 'center', paddingHorizontal: space.lg }}>
+              <Text variant="label" tone="ink">
+                Start over
+              </Text>
+            </Pressable>
+          )}
           <Pressable
             accessibilityRole="button"
             onPress={onClose}
@@ -113,6 +161,7 @@ export const LoginSheet = <T,>({ title, url, capture, withForms, onCapture, onCl
         </View>
         {url !== null && (
           <WebView
+            ref={webView}
             source={{ uri: url }}
             // Each sign-in starts clean, so a session left from an earlier one can't skip the form.
             incognito
@@ -128,6 +177,7 @@ export const LoginSheet = <T,>({ title, url, capture, withForms, onCapture, onCl
             // Pages that open a new window (target=_blank) load in this view instead (Android; iOS does this already).
             setSupportMultipleWindows={false}
             onNavigationStateChange={(state) => check({ url: state.url })}
+            onLoad={(event) => onLoad(event.nativeEvent.url)}
             style={{ flex: 1, backgroundColor: colors.paper }}
           />
         )}

@@ -1,4 +1,5 @@
 import { connectionStore, SignInExpiredError } from '@/integrations/connection';
+import { logSync } from '@/integrations/sync-log';
 import { toLocalDateString, type ExternalActivity } from '@/integrations/types';
 
 /**
@@ -75,8 +76,18 @@ const isVisitPage = (value: unknown): value is VisitPage => {
   );
 };
 
-const isJson = (response: Response) =>
-  response.headers.get('content-type')?.includes('application/json') ?? false;
+/**
+ * Reads a visit-list body as JSON, or undefined when it isn't: an expired session gets the login
+ * page as HTML. Judged by the body, not the content-type header, which the portal may not set.
+ */
+const readJson = async (response: Response): Promise<unknown> => {
+  const text = await response.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
 
 const visitPageUrl = (subdomain: string, startDate: string, page: number) =>
   `${portalUrl(subdomain)}/account/visithistory/list?page=${page}&startdate=${startDate}&enddate=`;
@@ -92,12 +103,15 @@ const renewSession = async (credentials: GymMasterCredentials) => {
 const fetchVisitPage = async (credentials: GymMasterCredentials, startDate: string, page: number) => {
   const url = visitPageUrl(credentials.subdomain, startDate, page);
   let response = await fetch(url, { credentials: 'include' });
-  if (response.ok && !isJson(response)) {
+  let json = response.ok ? await readJson(response) : undefined;
+  if (response.ok && json === undefined) {
+    logSync('gymmaster', 'session gone, signing in again');
     await renewSession(credentials);
     response = await fetch(url, { credentials: 'include' });
+    json = response.ok ? await readJson(response) : undefined;
   }
-  if (!response.ok || !isJson(response)) throw new Error(`GymMaster visit request failed with ${response.status}`);
-  const json: unknown = await response.json();
+  if (!response.ok) throw new Error(`GymMaster visit request failed with ${response.status}`);
+  if (json === undefined) throw new Error('GymMaster sent its login page again after signing in');
   if (!isVisitPage(json)) throw new Error('GymMaster visit response has an unexpected shape');
   if (json.error) throw new Error(`GymMaster visit request failed: ${json.error}`);
   return json;
@@ -120,6 +134,7 @@ export const fetchSince = async (since: Date): Promise<ExternalActivity[]> => {
   for (let page = 1, pageCount = 1; page <= pageCount; page += 1) {
     const json = await fetchVisitPage(credentials, startDate, page);
     pageCount = json.pagecount;
+    logSync('gymmaster', `page ${page} of ${pageCount}: ${json.visits.length} visits`);
     activities.push(...json.visits.filter((visit) => visit.status === 'Granted').map(normalizeVisit));
   }
   return activities;

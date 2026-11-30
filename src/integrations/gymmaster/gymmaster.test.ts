@@ -10,6 +10,8 @@ import {
 } from '@/integrations/gymmaster';
 import { fakeResponse, mockFetch } from '@/integrations/test-utils';
 
+jest.mock('@/integrations/sync-log', () => ({ logSync: jest.fn() }));
+
 jest.mock('@/integrations/secure-storage', () => {
   const memory = new Map<string, string>();
   return {
@@ -144,6 +146,14 @@ describe('GymMaster fetchSince', () => {
   it('stops when a fresh session still gets HTML back', async () => {
     mockFetch().mockResolvedValueOnce(loginPage()).mockResolvedValueOnce(accountPage()).mockResolvedValueOnce(loginPage());
 
-    await expect(fetchSince(new Date(2026, 10, 1))).rejects.toThrow('visit request failed');
+    await expect(fetchSince(new Date(2026, 10, 1))).rejects.toThrow('login page again');
+  });
+
+  it('reads visits sent as JSON without a JSON content type', async () => {
+    mockFetch().mockResolvedValueOnce(
+      fakeResponse({ error: null, pagecount: 1, visits: [visit('2026-11-27T16:08:21.277674')] }, { contentType: 'text/html' }),
+    );
+
+    await expect(fetchSince(new Date(2026, 10, 1))).resolves.toHaveLength(1);
   });
 });

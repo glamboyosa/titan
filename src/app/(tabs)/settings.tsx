@@ -8,9 +8,8 @@ import { Screen } from '@/components/screen';
 import { Button } from '@/components/ui/button';
 import { Rule } from '@/components/ui/rule';
 import { Text } from '@/components/ui/text';
-import { getSyncedOn } from '@/data/db';
+import { getSyncRun, type SyncRun } from '@/data/db';
 import { formatDay } from '@/data/schedule';
-import type { LocalDate } from '@/data/types';
 import type { ConnectionStatus } from '@/integrations/connection';
 import { connectGarmin, disconnectGarmin, findGarminTicket, garminSignInUrl, garminStatus } from '@/integrations/garmin';
 import {
@@ -25,11 +24,13 @@ import {
 import {
   connectStrava,
   disconnectStrava,
+  isStravaDetour,
   parseStravaRedirect,
   stravaAuthorizeUrl,
   stravaStatus,
   type StravaRedirect,
 } from '@/integrations/strava';
+import { canUseBrowserSignIn, signInWithBrowser } from '@/integrations/strava/sign-in';
 import { toLocalDateString, type ActivitySource } from '@/integrations/types';
 import { useTheme } from '@/theme/theme-provider';
 import { border, fonts, space } from '@/theme/tokens';
@@ -60,9 +61,19 @@ const statusLabels: Record<ConnectionStatus, string> = {
   disconnected: 'Not connected',
 };
 
-const syncedLabel = (syncedOn: LocalDate | null) => {
-  if (!syncedOn) return 'Not synced yet';
-  return syncedOn === toLocalDateString(new Date()) ? 'Synced today' : `Synced ${formatDay(syncedOn)}`;
+const formatRunTime = (iso: string) => {
+  const date = new Date(iso);
+  const day = toLocalDateString(date);
+  const time = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  return `${day === toLocalDateString(new Date()) ? 'today' : formatDay(day)} ${time}`;
+};
+
+/** The status line: the last good sync and what it imported, then a newer failure if there is one. */
+const syncLabel = (run: SyncRun | null) => {
+  const synced = run?.syncedAt
+    ? `Synced ${formatRunTime(run.syncedAt)}, ${run.imported} ${run.imported === 1 ? 'item' : 'items'}`
+    : 'Not synced yet';
+  return run?.failedAt && run.error ? `${synced}. Last sync failed ${formatRunTime(run.failedAt)}: ${run.error}` : synced;
 };
 
 type ConnectionProps<T> = {
@@ -77,6 +88,9 @@ type ConnectionProps<T> = {
   connect: (value: T) => Promise<void>;
   /** Hands `capture` the sign-in page's form fields (GymMaster keeps the login itself). */
   withForms?: boolean;
+  isDetour?: (url: string) => boolean;
+  /** Runs the sign-in outside the login sheet, resolving with its result or null if abandoned. */
+  signInWith?: (url: string) => Promise<T | null>;
   /** Fields the sign-in page needs first, shown while signed out. */
   children?: ReactNode;
 };
@@ -90,19 +104,21 @@ const Connection = <T,>({
   capture,
   connect,
   withForms,
+  isDetour,
+  signInWith,
   children,
 }: ConnectionProps<T>) => {
   const db = useSQLiteContext();
   const { colors } = useTheme();
   const [current, setCurrent] = useState<ConnectionStatus | null>(null);
-  const [syncedOn, setSyncedOn] = useState<LocalDate | null>(null);
+  const [syncRun, setSyncRun] = useState<SyncRun | null>(null);
   const [sheetUrl, setSheetUrl] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const { busy, error, attempt } = useAttempt();
 
   const load = useCallback(async () => {
     setCurrent(await status());
-    setSyncedOn(await getSyncedOn(db, source));
+    setSyncRun(await getSyncRun(db, source));
   }, [db, source, status]);
 
   // Sync on Today can expire a session, so the status is re-read whenever Settings comes into view.
@@ -122,7 +138,14 @@ const Connection = <T,>({
 
   const openSignIn = () =>
     attempt(async () => {
-      setSheetUrl(signInUrl());
+      if (!signInWith) {
+        setSheetUrl(signInUrl());
+        return;
+      }
+      const value = await signInWith(signInUrl());
+      if (value === null) return;
+      await connect(value);
+      await load();
     });
 
   const connected = current === 'connected';
@@ -140,7 +163,7 @@ const Connection = <T,>({
           </Text>
         </View>
       </View>
-      {connected && <Text tone="muted">{syncedLabel(syncedOn)}</Text>}
+      {connected && <Text tone="muted">{syncLabel(syncRun)}</Text>}
       {(current === 'disconnected' || current === 'expired') && (
         <>
           {current === 'expired' && <Text tone="muted">{name} stopped accepting Titan’s login.</Text>}
@@ -185,6 +208,7 @@ const Connection = <T,>({
         url={sheetUrl}
         capture={capture}
         withForms={withForms}
+        isDetour={isDetour}
         onCapture={onCapture}
         onClose={() => setSheetUrl(null)}
       />
@@ -280,6 +304,8 @@ const SettingsScreen = () => (
       disconnect={disconnectStrava}
       signInUrl={stravaAuthorizeUrl}
       capture={captureStrava}
+      isDetour={isStravaDetour}
+      signInWith={canUseBrowserSignIn ? signInWithBrowser : undefined}
       connect={connectWithRedirect}
     />
     <Rule />
