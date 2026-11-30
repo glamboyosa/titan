@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { titanBuild } from '@/data/titan-build';
-import type { Away, Block } from '@/data/types';
+import type { Away, Block, LocalDate, RunType } from '@/data/types';
 
 export const databaseName = 'titan.db';
 
@@ -77,4 +77,20 @@ export const getActiveBlock = async (db: SQLiteDatabase): Promise<Block | null> 
 };
 
 export const listAway = (db: SQLiteDatabase) =>
-  db.getAllAsync<Away>('SELECT start_date AS startDate, end_date AS endDate, note FROM away ORDER BY start_date');
+  db.getAllAsync<Away>('SELECT id, start_date AS startDate, end_date AS endDate, note FROM away ORDER BY start_date');
+
+export const addAway = (db: SQLiteDatabase, away: Omit<Away, 'id'>) =>
+  db.runAsync('INSERT INTO away (start_date, end_date, note) VALUES (?, ?, ?)', away.startDate, away.endDate, away.note);
+
+export const deleteAway = (db: SQLiteDatabase, id: number) => db.runAsync('DELETE FROM away WHERE id = ?', id);
+
+/**
+ * Runs recorded between two dates, inclusive, at most one per day: Garmin, Strava and a manual tick
+ * often report the same run. `runType` is null until classified or picked by the user.
+ */
+export const listRuns = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>
+  db.getAllAsync<{ date: LocalDate; runType: RunType | null }>(
+    "SELECT date, MAX(run_type) AS runType FROM evidence WHERE kind = 'run' AND date BETWEEN ? AND ? GROUP BY date ORDER BY date",
+    from,
+    to,
+  );

@@ -13,11 +13,39 @@ export const toLocalDate = (date: Date): LocalDate =>
     .map((part, index) => String(part).padStart(index === 0 ? 4 : 2, '0'))
     .join('-');
 
+const fromUtc = (ms: number): LocalDate => new Date(ms).toISOString().slice(0, 10);
+
+export const addDays = (date: LocalDate, days: number) => fromUtc(toUtc(date) + days * dayMs);
+
 export const daysBetween = (from: LocalDate, to: LocalDate) => Math.round((toUtc(to) - toUtc(from)) / dayMs);
 
 export const weekdayOf = (date: LocalDate): Weekday => {
   const day = new Date(toUtc(date)).getUTCDay();
   return (day === 0 ? 7 : day) as Weekday;
+};
+
+/** Monday of the week containing `date`. */
+export const startOfWeek = (date: LocalDate) => addDays(date, 1 - weekdayOf(date));
+
+const weekdayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export const dayOfMonth = (date: LocalDate) => Number(date.slice(8, 10));
+
+const monthName = (date: LocalDate) => monthNames[Number(date.slice(5, 7)) - 1];
+
+export const weekdayName = (date: LocalDate) => weekdayNames[weekdayOf(date) - 1];
+
+/** "Mon 30 Nov" */
+export const formatDay = (date: LocalDate) =>
+  `${weekdayName(date)} ${dayOfMonth(date)} ${monthName(date)}`;
+
+/** "Dec 4–7", or "Dec 30 – Jan 2" across months. */
+export const formatRange = (start: LocalDate, end: LocalDate) => {
+  if (start === end) return `${monthName(start)} ${dayOfMonth(start)}`;
+  return start.slice(0, 7) === end.slice(0, 7)
+    ? `${monthName(start)} ${dayOfMonth(start)}–${dayOfMonth(end)}`
+    : `${monthName(start)} ${dayOfMonth(start)} – ${monthName(end)} ${dayOfMonth(end)}`;
 };
 
 export type DayPlan =
@@ -41,3 +69,9 @@ export const dayPlan = (block: Block, date: LocalDate, away: Away[]): DayPlan =>
   const session = block.sessions.find((entry) => entry.weekday === weekdayOf(date));
   return session ? { kind: 'session', week, phase, session } : { kind: 'rest', week, phase };
 };
+
+/** Planned sessions between two dates, inclusive. Used to show what an away trip skips. */
+export const sessionsBetween = (block: Block, start: LocalDate, end: LocalDate) =>
+  Array.from({ length: daysBetween(start, end) + 1 }, (_, offset) => addDays(start, offset)).filter(
+    (date) => dayPlan(block, date, []).kind === 'session',
+  ).length;

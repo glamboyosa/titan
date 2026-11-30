@@ -51,4 +51,4 @@ export type Block = {
   runTargets: RunTarget[];
 };
 
-export type Away = { startDate: LocalDate; endDate: LocalDate; note: string };
+export type Away = { id: number; startDate: LocalDate; endDate: LocalDate; note: string };

@@ -33,7 +33,7 @@ export const PressScale = ({ style, children, onPressIn, onPressOut, ...rest }: 
   const animatedStyle = useAnimatedStyle(() =>
     reducedMotion
       ? { opacity: baseOpacity * (1 - pressed.get() * 0.25) }
-      : { transform: [{ scale: 1 - pressed.get() * 0.03 }] },
+      : { transform: [{ scale: 1 - pressed.get() * 0.04 }] },
   );
 
   return (

@@ -1,15 +1,15 @@
 import type { ReactNode } from 'react';
-import { ScrollView } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Rule } from '@/components/ui/rule';
 import { Text } from '@/components/ui/text';
 import { space } from '@/theme/tokens';
 
-type Props = { eyebrow?: string; title: string; children?: ReactNode };
+type Props = { eyebrow?: string; title: string; subtitle?: string; children?: ReactNode };
 
 /** Page frame shared by every tab: mono eyebrow, display title, heavy rule, then content. */
-export const Screen = ({ eyebrow, title, children }: Props) => {
+export const Screen = ({ eyebrow, title, subtitle, children }: Props) => {
   const insets = useSafeAreaInsets();
   return (
     <ScrollView
@@ -19,10 +19,21 @@ export const Screen = ({ eyebrow, title, children }: Props) => {
         paddingBottom: space.xxl,
         gap: space.lg,
       }}>
-      {eyebrow && <Text variant="label">{eyebrow}</Text>}
-      <Text variant="display" size="xl" accessibilityRole="header" style={{ marginTop: -space.sm }}>
-        {title}
+      {/* The eyebrow keeps its line while data loads, so the title never jumps down. */}
+      <Text variant="label" style={{ minHeight: 16 }}>
+        {eyebrow}
       </Text>
+      <View style={{ marginTop: -space.sm, gap: space.xs }}>
+        <Text variant="display" size="xl" accessibilityRole="header">
+          {title}
+        </Text>
+        {/* An empty string reserves the subtitle's line while data loads. */}
+        {subtitle !== undefined && (
+          <Text tone="muted" style={{ minHeight: 22 }}>
+            {subtitle}
+          </Text>
+        )}
+      </View>
       <Rule weight="heavy" />
       {children}
     </ScrollView>
