@@ -30,7 +30,7 @@ const blockText = (block: unknown) => responseWith({ type: 'output_text', text: 
 
 describe('generateBlock', () => {
   beforeEach(async () => {
-    await saveOpenAIKey('sk-test');
+    await saveOpenAIKey('sk-test-0123456789abcdef');
   });
 
   it('fails before calling OpenAI when no key is stored', async () => {
@@ -48,7 +48,7 @@ describe('generateBlock', () => {
 
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('https://api.openai.com/v1/responses');
-    expect(init.headers.Authorization).toBe('Bearer sk-test');
+    expect(init.headers.Authorization).toBe('Bearer sk-test-0123456789abcdef');
     const body = JSON.parse(init.body as string);
     expect(body.input).toContain('Bigger arms, keep my runs');
     expect(body.input).toContain('Start date: 2026-11-16');
