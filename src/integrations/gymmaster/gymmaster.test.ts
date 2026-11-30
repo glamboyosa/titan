@@ -1,6 +1,13 @@
-import { beforeAll, describe, expect, it, jest } from '@jest/globals';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
-import { connectGymMaster, fetchSince, isGymMasterConnected } from '@/integrations/gymmaster';
+import {
+  connectGymMaster,
+  fetchSince,
+  gymMasterSignInUrl,
+  gymMasterStatus,
+  isGymMasterSignedIn,
+  readGymMasterForm,
+} from '@/integrations/gymmaster';
 import { fakeResponse, mockFetch } from '@/integrations/test-utils';
 
 jest.mock('@/integrations/secure-storage', () => {
@@ -12,10 +19,11 @@ jest.mock('@/integrations/secure-storage', () => {
   };
 });
 
-const credentials = { subdomain: 'testgym', email: 'member@example.com', password: 'test-password' };
 const portal = 'https://testgym.gymmasteronline.com/portal';
-const loggedIn = () => fakeResponse('<html>account</html>', { url: `${portal}/account/`, contentType: 'text/html' });
+const credentials = { subdomain: 'testgym', email: 'member@example.com', password: 'test-password' };
+const accountPage = () => fakeResponse('<html>account</html>', { url: `${portal}/account/`, contentType: 'text/html' });
 const loginPage = () => fakeResponse('<html>login</html>', { url: `${portal}/login`, contentType: 'text/html' });
+const visitPage = (visits: object[], pagecount = 1) => fakeResponse({ error: null, pagecount, visits });
 
 const visit = (occurredIso: string, status = 'Granted') => ({
   occurred: '27 Nov 2026 4:08 pm',
@@ -27,6 +35,29 @@ const visit = (occurredIso: string, status = 'Granted') => ({
   pname: 'Test membership',
 });
 
+describe('GymMaster sign-in page', () => {
+  it('rejects a subdomain that is not a bare host label', () => {
+    expect(() => gymMasterSignInUrl('evil.example/x')).toThrow('subdomain');
+    expect(gymMasterSignInUrl('testgym')).toBe(`${portal}/login`);
+  });
+
+  it('counts only the gym’s own account pages as signed in', () => {
+    expect(isGymMasterSignedIn(`${portal}/account/`, 'testgym')).toBe(true);
+    expect(isGymMasterSignedIn(`${portal}/login`, 'testgym')).toBe(false);
+    expect(isGymMasterSignedIn('https://othergym.gymmasteronline.com/portal/account/', 'testgym')).toBe(false);
+  });
+});
+
+describe('readGymMasterForm', () => {
+  it('takes the email and password the portal form submits', () => {
+    expect(readGymMasterForm({ email: 'member@example.com', password: 'test-password', facebook_userid: '' })).toEqual({
+      email: 'member@example.com',
+      password: 'test-password',
+    });
+    expect(readGymMasterForm({ q: 'search' })).toBeNull();
+  });
+});
+
 describe('connectGymMaster', () => {
   it('rejects a subdomain that is not a bare host label', async () => {
     const fetchMock = mockFetch();
@@ -35,37 +66,37 @@ describe('connectGymMaster', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('does not store details when the portal shows the login form again', async () => {
+  it('does not store details the portal turns down', async () => {
     mockFetch().mockResolvedValueOnce(loginPage());
 
-    await expect(connectGymMaster(credentials)).rejects.toThrow('login failed');
-    expect(await isGymMasterConnected()).toBe(false);
+    await expect(connectGymMaster(credentials)).rejects.toThrow('did not accept');
+    expect(await gymMasterStatus()).toBe('disconnected');
   });
 
-  it('posts the form fields and stores details after a good login', async () => {
-    const fetchMock = mockFetch().mockResolvedValueOnce(loggedIn());
+  it('posts the form fields and stores the login once the portal accepts it', async () => {
+    const fetchMock = mockFetch().mockResolvedValueOnce(accountPage());
 
     await connectGymMaster(credentials);
 
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe(`${portal}/login`);
     expect(new URLSearchParams(init.body).get('email')).toBe('member@example.com');
-    expect(await isGymMasterConnected()).toBe(true);
+    expect(await gymMasterStatus()).toBe('connected');
   });
 });
 
 describe('GymMaster fetchSince', () => {
-  beforeAll(async () => {
-    mockFetch().mockResolvedValueOnce(loggedIn());
+  beforeEach(async () => {
+    mockFetch().mockResolvedValueOnce(accountPage());
     await connectGymMaster(credentials);
   });
 
   it('reads every page the portal reports and keeps only granted visits', async () => {
     const fetchMock = mockFetch()
       .mockResolvedValueOnce(
-        fakeResponse({ error: null, pagecount: 2, visits: [visit('2026-11-27T16:08:21.277674'), visit('2026-11-26T09:40:00.000000', 'Denied')] }),
+        visitPage([visit('2026-11-27T16:08:21.277674'), visit('2026-11-26T09:40:00.000000', 'Denied')], 2),
       )
-      .mockResolvedValueOnce(fakeResponse({ error: null, pagecount: 2, visits: [visit('2026-11-20T10:00:05.100000')] }));
+      .mockResolvedValueOnce(visitPage([visit('2026-11-20T10:00:05.100000')], 2));
 
     const activities = await fetchSince(new Date(2026, 10, 1));
 
@@ -80,7 +111,7 @@ describe('GymMaster fetchSince', () => {
   });
 
   it('returns nothing for an empty history without asking for a page beyond it', async () => {
-    const fetchMock = mockFetch().mockResolvedValueOnce(fakeResponse({ error: null, pagecount: 0, visits: [] }));
+    const fetchMock = mockFetch().mockResolvedValueOnce(visitPage([], 0));
 
     await expect(fetchSince(new Date(2026, 10, 1))).resolves.toEqual([]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -92,18 +123,26 @@ describe('GymMaster fetchSince', () => {
     await expect(fetchSince(new Date(2026, 10, 1))).rejects.toThrow('Something failed');
   });
 
-  it('logs in again and retries when the session has expired', async () => {
+  it('signs in again silently and retries when the session has gone', async () => {
     const fetchMock = mockFetch()
       .mockResolvedValueOnce(loginPage())
-      .mockResolvedValueOnce(loggedIn())
-      .mockResolvedValueOnce(fakeResponse({ error: null, pagecount: 1, visits: [visit('2026-11-27T16:08:21.277674')] }));
+      .mockResolvedValueOnce(accountPage())
+      .mockResolvedValueOnce(visitPage([visit('2026-11-27T16:08:21.277674')]));
 
     await expect(fetchSince(new Date(2026, 10, 1))).resolves.toHaveLength(1);
     expect(fetchMock.mock.calls[1][0]).toBe(`${portal}/login`);
+    expect(await gymMasterStatus()).toBe('connected');
   });
 
-  it('stops when a fresh login still gets HTML back', async () => {
-    mockFetch().mockResolvedValueOnce(loginPage()).mockResolvedValueOnce(loggedIn()).mockResolvedValueOnce(loginPage());
+  it('asks for a new sign-in when the stored password no longer works', async () => {
+    mockFetch().mockResolvedValueOnce(loginPage()).mockResolvedValueOnce(loginPage());
+
+    await expect(fetchSince(new Date(2026, 10, 1))).rejects.toThrow('sign in again');
+    expect(await gymMasterStatus()).toBe('expired');
+  });
+
+  it('stops when a fresh session still gets HTML back', async () => {
+    mockFetch().mockResolvedValueOnce(loginPage()).mockResolvedValueOnce(accountPage()).mockResolvedValueOnce(loginPage());
 
     await expect(fetchSince(new Date(2026, 10, 1))).rejects.toThrow('visit request failed');
   });
