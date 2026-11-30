@@ -5,7 +5,7 @@ import { Hatch } from '@/components/ui/hatch';
 import { PressScale } from '@/components/ui/press-scale';
 import { Text } from '@/components/ui/text';
 import { addDays, dayOfMonth, dayPlan, formatDay } from '@/data/schedule';
-import { dayAttendance, type DayProof } from '@/data/attendance';
+import { attendanceWords, dayAttendance, pendingAttendance, type DayProof } from '@/data/attendance';
 import type { Away, Block, LocalDate } from '@/data/types';
 import { useTheme } from '@/theme/theme-provider';
 import { border, space } from '@/theme/tokens';
@@ -17,7 +17,8 @@ type Props = {
   block: Block;
   away: Away[];
   today: LocalDate;
-  proof: Map<LocalDate, DayProof>;
+  /** Undefined while loading: past days then show as planned rather than missed. */
+  proof: Map<LocalDate, DayProof> | undefined;
   /** Days picked while adding away dates; tapping a day only does something while this is set. */
   picking?: { start?: LocalDate; end?: LocalDate };
   onPickDay: (date: LocalDate) => void;
@@ -52,6 +53,7 @@ export const BlockCalendar = ({ block, away, today, proof, picking, onPickDay }:
             {Array.from({ length: 7 }, (__, dayIndex) => {
               const date = addDays(weekStart, dayIndex);
               const plan = dayPlan(block, date, away);
+              const attendance = proof ? dayAttendance(plan, date, today, proof.get(date)) : pendingAttendance(plan);
               const isToday = date === today;
               const isPicked = picked(date);
               return (
@@ -65,6 +67,7 @@ export const BlockCalendar = ({ block, away, today, proof, picking, onPickDay }:
                     isToday && 'today',
                     plan.kind === 'session' && plan.session.title,
                     plan.kind === 'away' && 'away',
+                    attendanceWords(attendance),
                     deload && 'deload',
                   ]
                     .filter(Boolean)
@@ -88,9 +91,7 @@ export const BlockCalendar = ({ block, away, today, proof, picking, onPickDay }:
                     style={{ color: isPicked ? colors.paper : date < today ? colors.muted : colors.ink }}>
                     {dayOfMonth(date)}
                   </Text>
-                  <View style={{ height: 7 }}>
-                    <DayMarks attendance={dayAttendance(plan, date, today, proof.get(date))} size={7} inverted={isPicked} />
-                  </View>
+                  <DayMarks attendance={attendance} size={7} inverted={isPicked} />
                   {isToday && (
                     <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderWidth: border.heavy, borderColor: colors.ink }} />
                   )}

@@ -33,7 +33,7 @@ const Letter = ({ letter, index, count, pull, sweep, syncing, reducedMotion }: L
     }
     const progress = pull.get();
     if (progress <= 0.02) return { opacity: 1 };
-    // Pulling fills the word in from the left; every letter lit means "release to sync".
+    // Pulling fills the word in from the left, showing how far the pull has gone.
     return { opacity: 0.2 + 0.8 * Math.min(1, Math.max(0, progress * count - index)) };
   });
 
@@ -48,7 +48,7 @@ const Letter = ({ letter, index, count, pull, sweep, syncing, reducedMotion }: L
 
 type Props = {
   title: string;
-  /** 0 at rest, 1 at the release point. Only iOS reports a pull; Android goes straight to syncing. */
+  /** 0 at rest, 1 once the pull has travelled the fill distance. Only iOS reports a pull. */
   pull: SharedValue<number>;
   syncing: boolean;
 };

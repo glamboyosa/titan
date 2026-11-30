@@ -90,8 +90,9 @@ const PlanScreen = () => {
   const [saving, setSaving] = useState(false);
   const { sync } = useSync();
   const shown = training?.block;
-  const { proof, reload: reloadProof } = useProof(shown?.startDate, shown ? blockEnd(shown) : undefined);
-  const refresh = () => sync().then((failed) => reloadProof().then(() => failed.length === 0));
+  const { proof } = useProof(shown?.startDate, shown ? blockEnd(shown) : undefined);
+  // The calendar's marks reload by themselves after any sync (see useProof).
+  const refresh = () => sync().then((failed) => failed.length === 0);
 
   if (!training?.block) return <Screen title="Plan" subtitle="" onRefresh={refresh} />;
   const { block: current, upcoming, blockFor, away, today } = training;

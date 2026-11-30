@@ -5,7 +5,7 @@ import { Hatch } from '@/components/ui/hatch';
 import { PressScale } from '@/components/ui/press-scale';
 import { Text } from '@/components/ui/text';
 import { addDays, dayOfMonth, dayPlan, formatDay, formatRange, startOfWeek, weekdayName } from '@/data/schedule';
-import { dayAttendance, type DayProof } from '@/data/attendance';
+import { attendanceWords, dayAttendance, pendingAttendance, type DayProof } from '@/data/attendance';
 import type { Away, Block, LocalDate } from '@/data/types';
 import { useTheme } from '@/theme/theme-provider';
 import { border, minTouch, space } from '@/theme/tokens';
@@ -16,7 +16,8 @@ type Props = {
   weekStart: LocalDate;
   today: LocalDate;
   selected: LocalDate;
-  proof: Map<LocalDate, DayProof>;
+  /** Undefined while loading: past days then show as planned rather than missed. */
+  proof: Map<LocalDate, DayProof> | undefined;
   onSelect: (date: LocalDate) => void;
   onShiftWeek: (weeks: number) => void;
 };
@@ -54,6 +55,7 @@ export const WeekStrip = ({ block, away, weekStart, today, selected, onSelect, o
       <View style={{ flexDirection: 'row', borderTopWidth: border.heavy, borderBottomWidth: border.hairline, borderColor: colors.ink }}>
         {days.map((date) => {
           const plan = dayPlan(block, date, away);
+          const attendance = proof ? dayAttendance(plan, date, today, proof.get(date)) : pendingAttendance(plan);
           const isSelected = date === selected;
           return (
             <PressScale
@@ -65,6 +67,7 @@ export const WeekStrip = ({ block, away, weekStart, today, selected, onSelect, o
                 date === today && 'today',
                 plan.kind === 'session' && plan.session.title,
                 plan.kind === 'away' && 'away',
+                attendanceWords(attendance),
               ]
                 .filter(Boolean)
                 .join(', ')}
@@ -83,7 +86,7 @@ export const WeekStrip = ({ block, away, weekStart, today, selected, onSelect, o
               <Text variant="display" size="sm" tone={date < today && !isSelected ? 'muted' : 'ink'}>
                 {dayOfMonth(date)}
               </Text>
-              <DayMarks attendance={dayAttendance(plan, date, today, proof.get(date))} />
+              <DayMarks attendance={attendance} />
               {date === today && (
                 <View style={{ position: 'absolute', bottom: 0, left: space.sm, right: space.sm, height: border.heavy * 2, backgroundColor: colors.accent }} />
               )}

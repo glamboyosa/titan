@@ -64,7 +64,8 @@ export const Screen = ({ eyebrow, title, subtitle, onRefresh, children }: Props)
     if (Platform.OS === 'android') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setSyncing(true);
     try {
-      const ok = await onRefresh();
+      // A sync that throws counts as a failed sync: warning haptic, not silence.
+      const ok = await onRefresh().catch(() => false);
       if (Platform.OS !== 'web') {
         Haptics.notificationAsync(ok ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning);
       }

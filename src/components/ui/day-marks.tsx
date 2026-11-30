@@ -13,7 +13,9 @@ type Props = { attendance: DayAttendance; size?: number; inverted?: boolean };
  */
 export const DayMarks = ({ attendance, size = 8, inverted }: Props) => {
   const { colors } = useTheme();
+  // On a picked (ink-filled) cell every mark switches to paper, so none of them disappears.
   const accent = inverted ? colors.paper : colors.accent;
+  const grey = inverted ? colors.paper : colors.muted;
   const square = { width: size, height: size, borderWidth: 1.5 };
 
   const strength = (() => {
@@ -21,11 +23,11 @@ export const DayMarks = ({ attendance, size = 8, inverted }: Props) => {
       case 'trained':
         return <View style={[square, { borderColor: accent, backgroundColor: accent }]} />;
       case 'visited':
-        return <View style={[square, { borderColor: colors.muted, backgroundColor: colors.muted }]} />;
+        return <View style={[square, { borderColor: grey, backgroundColor: grey, opacity: inverted ? 0.6 : 1 }]} />;
       case 'missed':
         return (
-          <View style={[square, { borderColor: colors.muted, alignItems: 'center', justifyContent: 'center' }]}>
-            <View style={{ width: size * 1.3, height: 1.5, backgroundColor: colors.muted, transform: [{ rotate: '-45deg' }] }} />
+          <View style={[square, { borderColor: grey, alignItems: 'center', justifyContent: 'center' }]}>
+            <View style={{ width: size * 1.3, height: 1.5, backgroundColor: grey, transform: [{ rotate: '-45deg' }] }} />
           </View>
         );
       case 'planned':

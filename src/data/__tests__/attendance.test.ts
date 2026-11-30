@@ -1,4 +1,4 @@
-import { dayAttendance, proofByDate } from '@/data/attendance';
+import { attendanceWords, dayAttendance, pendingAttendance, proofByDate } from '@/data/attendance';
 import { dayPlan } from '@/data/schedule';
 import { titanBuild } from '@/data/titan-build';
 
@@ -43,10 +43,24 @@ describe('dayAttendance', () => {
   });
 });
 
+describe('attendanceWords', () => {
+  it('describes what happened for a screen reader, and says nothing for plain days', () => {
+    expect(attendanceWords({ strength: 'visited', ran: true })).toBe('gym visit, nothing logged, ran');
+    expect(attendanceWords({ strength: 'missed', ran: false })).toBe('missed');
+    expect(attendanceWords({ strength: 'planned', ran: false })).toBe('');
+  });
+});
+
+describe('pendingAttendance', () => {
+  it('shows a past session day as planned, never missed, until its proof loads', () => {
+    expect(pendingAttendance(plan('2026-11-23'))).toEqual({ strength: 'planned', ran: false });
+  });
+});
+
 describe('proofByDate', () => {
   it('counts sets and collects evidence kinds per day', () => {
     const proof = proofByDate(
-      [{ date: '2026-11-27' }, { date: '2026-11-27' }],
+      [{ date: '2026-11-27', count: 2 }],
       [
         { date: '2026-11-27', kind: 'visit' },
         { date: '2026-11-28', kind: 'run' },

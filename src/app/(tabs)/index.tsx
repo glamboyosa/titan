@@ -14,7 +14,7 @@ import { runsLeft } from '@/data/runs';
 import { addDays, dayPlan, formatDay, startOfWeek } from '@/data/schedule';
 import type { LocalDate, LoggedRun, RunType } from '@/data/types';
 import { useProof } from '@/hooks/use-proof';
-import { useSync } from '@/hooks/use-sync';
+import { onSynced, useSync } from '@/hooks/use-sync';
 import { useTraining } from '@/hooks/use-training';
 import type { ActivitySource } from '@/integrations/types';
 
@@ -45,28 +45,27 @@ const TodayScreen = () => {
     listRuns(db, thisWeek, addDays(thisWeek, 6)).then(setRuns);
   }, [db, thisWeek]);
 
-  /** Syncs, reloads runs, and reports whether every connected source synced. */
-  const syncRuns = useCallback(
-    () =>
-      sync().then((failed) => Promise.all([loadRuns(), reloadProof()]).then(() => failed.length === 0)),
-    [sync, loadRuns, reloadProof],
-  );
+  // Runs reload after any sync, whichever screen started it; the week's marks do the same in useProof.
+  useEffect(() => onSynced(() => loadRuns()), [loadRuns]);
 
+  /** Pull-to-sync: reports whether every connected source synced. */
+  const refresh = useCallback(() => sync().then((failed) => failed.length === 0), [sync]);
+
+  // Sync when the app opens and each time it returns to the foreground, not when the user browses weeks.
   useEffect(() => {
-    if (!thisWeek) return;
-    syncRuns();
+    sync();
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') syncRuns();
+      if (state === 'active') sync();
     });
     return () => subscription.remove();
-  }, [thisWeek, syncRuns]);
+  }, [sync]);
 
   const writeRuns = async (write: Promise<unknown>) => {
     await write;
     await Promise.all([loadRuns(), reloadProof()]);
   };
 
-  if (!training || !block || !today || !day || !weekStart) return <Screen title="Today" subtitle="" onRefresh={syncRuns} />;
+  if (!training || !block || !today || !day || !weekStart) return <Screen title="Today" subtitle="" onRefresh={refresh} />;
 
   const todayPlan = dayPlan(block, today, training.away);
   // Blocks start on Mondays, so one block plans the whole week on screen.
@@ -77,7 +76,7 @@ const TodayScreen = () => {
     <Screen
       eyebrow={inBlock ? `${formatDay(today)} · Week ${todayPlan.week} of ${block.weeks}` : formatDay(today)}
       title="Today"
-      onRefresh={syncRuns}
+      onRefresh={refresh}
       subtitle={inBlock ? `${block.name} · ${todayPlan.phase.note}` : block.name}>
       <WeekStrip
         block={weekBlock}

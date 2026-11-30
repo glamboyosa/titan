@@ -26,9 +26,27 @@ export const dayAttendance = (plan: DayPlan, date: LocalDate, today: LocalDate, 
   return { strength: date < today ? 'missed' : 'planned', ran };
 };
 
-/** Groups sets and evidence rows by date, for looking up one day's proof at a time. */
+/** Before a day's proof has loaded: never "missed", just what the plan asks for. */
+export const pendingAttendance = (plan: DayPlan): DayAttendance => ({
+  strength: plan.kind === 'session' ? 'planned' : 'none',
+  ran: false,
+});
+
+const strengthWords: Record<StrengthStatus, string | null> = {
+  trained: 'trained',
+  visited: 'gym visit, nothing logged',
+  missed: 'missed',
+  planned: null,
+  none: null,
+};
+
+/** The words a screen reader adds to a day's label for what happened, if anything. */
+export const attendanceWords = (attendance: DayAttendance) =>
+  [strengthWords[attendance.strength], attendance.ran && 'ran'].filter(Boolean).join(', ');
+
+/** Groups per-day set counts and evidence kinds by date, for looking up one day's proof at a time. */
 export const proofByDate = (
-  sets: { date: LocalDate }[],
+  sets: { date: LocalDate; count: number }[],
   evidence: { date: LocalDate; kind: EvidenceKind }[],
 ): Map<LocalDate, DayProof> => {
   const byDate = new Map<LocalDate, DayProof>();
@@ -39,7 +57,7 @@ export const proofByDate = (
     byDate.set(date, created);
     return created;
   };
-  for (const set of sets) entry(set.date).setCount += 1;
+  for (const set of sets) entry(set.date).setCount += set.count;
   for (const row of evidence) entry(row.date).evidence.push(row.kind);
   return byDate;
 };
