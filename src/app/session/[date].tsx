@@ -14,13 +14,11 @@ import { Stepper } from '@/components/ui/stepper';
 import { Text } from '@/components/ui/text';
 import { deleteSet, insertSet, lastSessionSets, listSetsOn, type SetLog } from '@/data/db';
 import { plannedSets, repStep, suggestNext, weightStep, type LoggedSet } from '@/data/progression';
-import { dayPlan, formatDay } from '@/data/schedule';
+import { dayPlan, formatDay, isLocalDate } from '@/data/schedule';
 import type { ExerciseTemplate } from '@/data/types';
 import { useTraining } from '@/hooks/use-training';
 import { useTheme } from '@/theme/theme-provider';
 import { minTouch, space } from '@/theme/tokens';
-
-const isLocalDate = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 
 const unit = (exercise: ExerciseTemplate) => (exercise.measure === 'seconds' ? 's' : 'reps');
 
@@ -198,7 +196,7 @@ const SessionScreen = () => {
       <Button
         label="Finish session"
         variant="secondary"
-        onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+        onPress={() => router.replace(`/summary/${date}`)}
       />
     </Screen>
   );

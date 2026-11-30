@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useState } from 'react';
 import { Alert, Platform, TextInput, View } from 'react-native';
@@ -159,6 +160,8 @@ const PlanScreen = () => {
       ) : (
         <Button label="+ Add away dates" variant="secondary" onPress={() => setPicking({})} />
       )}
+
+      <Button label="Recap" variant="secondary" forward onPress={() => router.push('/recap')} />
     </Screen>
   );
 };
