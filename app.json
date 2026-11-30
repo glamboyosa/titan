@@ -12,7 +12,8 @@
         "backgroundColor": "#ea5400",
         "foregroundImage": "./assets/images/android-icon-foreground.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.glamboyosa.titan"
     },
     "web": {
       "output": "single",
@@ -44,6 +45,12 @@
         "projectId": "23fbd095-5fd0-4ecd-9239-ad6e185a784c"
       }
     },
-    "owner": "glamboyosa"
+    "owner": "glamboyosa",
+    "ios": {
+      "bundleIdentifier": "com.glamboyosa.titan",
+      "config": {
+        "usesNonExemptEncryption": false
+      }
+    }
   }
 }
