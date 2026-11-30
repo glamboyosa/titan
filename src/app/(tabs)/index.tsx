@@ -95,7 +95,9 @@ const TodayScreen = () => {
         plan={dayPlan(weekBlock, day, training.away)}
         dateLabel={day === today ? 'Today' : formatDay(day)}
         onStart={day <= today ? () => router.push({ pathname: '/session/[date]', params: { date: day } }) : undefined}
+        onSeeDay={day <= today ? () => router.push({ pathname: '/recap', params: { period: 'day', date: day } }) : undefined}
       />
+
       <Rule weight="heavy" />
       {runs && (
         <RunsCard

@@ -2,7 +2,8 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { titanBuild } from '@/data/titan-build';
 import type { Away, Block, Evidence, EvidenceKind, LocalDate, LoggedRun, RunType } from '@/data/types';
-import type { RecapEvidence, VolumeSet } from '@/data/volume';
+import type { EarlierBest, SetTotal } from '@/data/periods';
+import type { RecapEvidence, SetSource, VolumeSet } from '@/data/volume';
 import type { ActivitySource } from '@/integrations/types';
 
 export const databaseName = 'titan.db';
@@ -289,13 +290,59 @@ export const listEvidenceKindsBetween = (db: SQLiteDatabase, from: LocalDate, to
 export const listEvidenceBetween = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>
   db.getAllAsync<RecapEvidence>('SELECT date, source, kind FROM evidence WHERE date BETWEEN ? AND ?', from, to);
 
-/** Years with any sets or evidence, newest first. GymMaster visits can reach back years. */
-export const listRecapYears = async (db: SQLiteDatabase) =>
+/**
+ * Sets summed per day, exercise and source, so a year of history comes back as a few hundred rows.
+ * See `SetTotal`.
+ */
+export const listSetTotalsBetween = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>
+  db.getAllAsync<SetTotal>(
+    `SELECT date, exercise, source, COUNT(*) AS sets, SUM(weight_kg * reps) AS rawVolume,
+       MAX(CASE WHEN weight_kg > 0 AND reps > 0 THEN weight_kg END) AS heaviestKg,
+       MAX(CASE WHEN weight_kg > 0 AND reps > 0 THEN weight_kg * (1 + reps / 30.0) END) AS bestE1rm
+     FROM set_logs WHERE date BETWEEN ? AND ? GROUP BY date, exercise, source`,
+    from,
+    to,
+  );
+
+/** Each exercise's heaviest Titan set and best e1RM (Epley) before a date: what a period's PRs must beat. */
+export const listTitanBestsBefore = (db: SQLiteDatabase, before: LocalDate) =>
+  db.getAllAsync<EarlierBest>(
+    `SELECT exercise, MAX(weight_kg) AS heaviestKg, MAX(weight_kg * (1 + reps / 30.0)) AS bestE1rm
+     FROM set_logs WHERE source = 'titan' AND date < ? AND weight_kg > 0 AND reps > 0 GROUP BY exercise`,
+    before,
+  );
+
+/** The last day before `before` with any sets, or null: what a day's volume is compared with. */
+export const lastTrainedBefore = async (db: SQLiteDatabase, before: LocalDate) =>
+  (await db.getFirstAsync<{ date: LocalDate | null }>('SELECT MAX(date) AS date FROM set_logs WHERE date < ?', before))
+    ?.date ?? null;
+
+/** The first day with any sets or evidence, or null for an empty database: how far back recaps go. */
+export const firstRecordedDate = async (db: SQLiteDatabase) =>
   (
-    await db.getAllAsync<{ year: string }>(
-      'SELECT DISTINCT substr(date, 1, 4) AS year FROM (SELECT date FROM set_logs UNION SELECT date FROM evidence) ORDER BY year DESC',
+    await db.getFirstAsync<{ date: LocalDate | null }>(
+      'SELECT MIN(date) AS date FROM (SELECT MIN(date) AS date FROM set_logs UNION ALL SELECT MIN(date) FROM evidence)',
     )
-  ).map((row) => row.year);
+  )?.date ?? null;
+
+export type DaySet = SetLog & { source: SetSource };
+
+/** Every set on a day from both sources, in the order they were done. */
+export const listDaySets = (db: SQLiteDatabase, date: LocalDate) =>
+  db.getAllAsync<DaySet>(
+    `SELECT id, exercise, set_index AS setIndex, weight_kg AS weightKg, reps, source
+     FROM set_logs WHERE date = ? ORDER BY completed_at, set_index`,
+    date,
+  );
+
+/** Every synced or ticked activity on a day. */
+export const listDayEvidence = (db: SQLiteDatabase, date: LocalDate) =>
+  db.getAllAsync<Omit<Evidence, 'date'>>(
+    `SELECT source, kind, run_type AS runType, external_id AS externalId, duration_min AS durationMin,
+       distance_km AS distanceKm
+     FROM evidence WHERE date = ? ORDER BY kind, source`,
+    date,
+  );
 
 /** The "Ran today?" tick: one manual run per day, keyed by its date, with the type the user chose. */
 export const tickRun = (db: SQLiteDatabase, date: LocalDate, runType: RunType) =>

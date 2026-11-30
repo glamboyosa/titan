@@ -19,13 +19,15 @@ type Props = {
   today: LocalDate;
   /** Undefined while loading: past days then show as planned rather than missed. */
   proof: Map<LocalDate, DayProof> | undefined;
-  /** Days picked while adding away dates; tapping a day only does something while this is set. */
+  /** Days picked while adding away dates. While this is set, a tap picks a day instead of opening it. */
   picking?: { start?: LocalDate; end?: LocalDate };
   onPickDay: (date: LocalDate) => void;
+  /** Opens the recap of a day that has started: today or earlier. */
+  onOpenDay: (date: LocalDate) => void;
 };
 
 /** Every week of the block as a row. Deload weeks and away days are hatched. */
-export const BlockCalendar = ({ block, away, today, proof, picking, onPickDay }: Props) => {
+export const BlockCalendar = ({ block, away, today, proof, picking, onPickDay, onOpenDay }: Props) => {
   const { colors } = useTheme();
   const picked = (date: LocalDate) =>
     picking?.start !== undefined && date >= picking.start && date <= (picking.end ?? picking.start);
@@ -56,12 +58,14 @@ export const BlockCalendar = ({ block, away, today, proof, picking, onPickDay }:
               const attendance = proof ? dayAttendance(plan, date, today, proof.get(date)) : pendingAttendance(plan);
               const isToday = date === today;
               const isPicked = picked(date);
+              // Future days have nothing to recap, so outside picking they read as plain text.
+              const opens = !picking && date <= today;
               return (
                 <PressScale
                   key={date}
-                  disabled={!picking}
-                  // Cells are only controls while picking away dates; otherwise they read as plain text.
-                  accessibilityRole={picking ? 'button' : 'text'}
+                  disabled={!picking && !opens}
+                  accessibilityRole={picking || opens ? 'button' : 'text'}
+                  accessibilityHint={opens ? 'Opens the day’s recap' : undefined}
                   accessibilityLabel={[
                     formatDay(date),
                     isToday && 'today',
@@ -73,7 +77,7 @@ export const BlockCalendar = ({ block, away, today, proof, picking, onPickDay }:
                     .filter(Boolean)
                     .join(', ')}
                   accessibilityState={picking ? { selected: isPicked } : undefined}
-                  onPress={() => onPickDay(date)}
+                  onPress={() => (picking ? onPickDay(date) : onOpenDay(date))}
                   style={{
                     flex: 1,
                     height: 48,

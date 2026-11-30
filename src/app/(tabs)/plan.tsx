@@ -126,7 +126,15 @@ const PlanScreen = () => {
       onRefresh={refresh}
       subtitle={block.name}>
       <Legend />
-      <BlockCalendar block={block} away={away} today={today} proof={proof} picking={picking} onPickDay={pickDay} />
+      <BlockCalendar
+        block={block}
+        away={away}
+        today={today}
+        proof={proof}
+        picking={picking}
+        onPickDay={pickDay}
+        onOpenDay={(date) => router.push({ pathname: '/recap', params: { period: 'day', date } })}
+      />
 
       {upcoming.length > 0 && (
         <View style={{ gap: space.sm }}>

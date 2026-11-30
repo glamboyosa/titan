@@ -3,12 +3,13 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { Button } from '@/components/ui/button';
 import { Marker } from '@/components/ui/marker';
+import { PressScale } from '@/components/ui/press-scale';
 import { Rule } from '@/components/ui/rule';
 import { Text } from '@/components/ui/text';
 import { formatRange, type DayPlan } from '@/data/schedule';
 import type { ExerciseTemplate } from '@/data/types';
 import { useTheme } from '@/theme/theme-provider';
-import { space } from '@/theme/tokens';
+import { border, minTouch, space } from '@/theme/tokens';
 
 const prescription = (exercise: ExerciseTemplate) =>
   `${exercise.sets} × ${exercise.repMin}–${exercise.repMax}${exercise.measure === 'seconds' ? ' s' : ''}`;
@@ -18,10 +19,12 @@ type Props = {
   dateLabel: string;
   /** Shown on session days that can be logged: today and earlier, never the future. */
   onStart?: () => void;
+  /** Opens the day's recap; only days that have started have one. */
+  onSeeDay?: () => void;
 };
 
 /** What the selected day asks for: the session, a rest day, an away day or nothing at all. */
-export const DayCard = ({ plan, dateLabel, onStart }: Props) => {
+export const DayCard = ({ plan, dateLabel, onStart, onSeeDay }: Props) => {
   const { colors } = useTheme();
 
   const content = (() => {
@@ -76,7 +79,28 @@ export const DayCard = ({ plan, dateLabel, onStart }: Props) => {
 
   return (
     <View style={{ gap: space.md }}>
-      <Text variant="label" style={{ color: colors.muted }}>{dateLabel}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: minTouch }}>
+        <Text variant="label" style={{ color: colors.muted }}>{dateLabel}</Text>
+        {onSeeDay && (
+          <PressScale
+            accessibilityRole="button"
+            accessibilityLabel={`See the recap for ${dateLabel === 'Today' ? 'today' : dateLabel}`}
+            onPress={onSeeDay}
+            hitSlop={space.sm}
+            style={{
+              minHeight: 32,
+              paddingHorizontal: space.md,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: space.sm,
+              borderWidth: border.heavy,
+              borderColor: colors.ink,
+            }}>
+            <Text variant="label" tone="ink">See day</Text>
+            <Text variant="label" tone="ink">→</Text>
+          </PressScale>
+        )}
+      </View>
       {/* Keyed by the caller on the date, so switching days fades the new day in. */}
       <Animated.View entering={FadeIn.duration(180)}>{content}</Animated.View>
     </View>
