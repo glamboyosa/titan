@@ -43,7 +43,9 @@ Code: `src/components/check-in/door-scanner.tsx` and `src/integrations/gymmaster
    - A JSON error saying the member is "already checked in" (or logged or signed in) counts. This covers a member who already checked in at reception or with the official app.
    - Otherwise it needs a 2xx status and JSON with no `error`.
 5. If the reply is accepted, Titan shows "You're in". It records a GymMaster visit for today and syncs, so the day counts at once.
-6. Otherwise Titan opens the scanned link with `Linking.openURL`. The official app opens and checks the member in. Titan shows "Opened the gym app" with GymMaster's reply underneath.
+6. Otherwise Titan opens the scanned link with `Linking.openURL`. The official app opens and checks the member in. Titan shows "Opened the gym app" with GymMaster's reply underneath. The same hand-off happens when Titan's own try fails before GymMaster answers, for example a refused saved login or no signal.
+
+The saved login never signs itself out. A refused sign-in fails that sync only, and the next sync tries again (`gymMasterStatus` in `src/integrations/gymmaster/index.ts`).
 
 ## What the gym test showed
 
