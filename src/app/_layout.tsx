@@ -26,10 +26,12 @@ const RootStack = () => {
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.paper } }}>
         <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="session/[date]" options={{ presentation: 'fullScreenModal' }} />
+        {/* A normal pushed screen, so an edge swipe or Android back leaves a session mid-way;
+            logged sets are already saved, and Start on Today picks the session back up. */}
+        <Stack.Screen name="session/[date]" options={{ gestureEnabled: true }} />
         <Stack.Screen name="summary/[date]" options={{ presentation: 'fullScreenModal' }} />
         <Stack.Screen name="recap" />
-        <Stack.Screen name="check-in" options={{ presentation: 'fullScreenModal' }} />
+        <Stack.Screen name="check-in" options={{ gestureEnabled: true }} />
         <Stack.Screen name="new-block" options={{ presentation: 'formSheet', sheetGrabberVisible: true }} />
         <Stack.Screen name="import-plan" options={{ presentation: 'transparentModal', animation: 'none' }} />
       </Stack>
