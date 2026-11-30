@@ -252,9 +252,12 @@ Each issue is a branch in a worktree, with the user as human-in-the-loop for rev
 8. **AI block generation.**
    - New block sheet, OpenAI structured output, preview, then accept and activate.
 9. **Ship.**
-   - EAS project, bundle IDs and icons.
-   - TestFlight build and submit; check App Store Connect with computer use.
-   - Android APK installed on the Android phone.
+   - EAS project, bundle IDs and icons (done).
+   - **Android first:** the app ships as a sideloaded APK on the Android phone (`eas build -p android --profile preview`). This is the release path until iOS is unblocked.
+   - **iOS is deferred.** The shared team's Apple ID has no developer-portal access, so EAS can't create certificates.
+     - Circle back once the user's own Apple Developer Program enrollment (Individual) is active.
+     - Then run `eas build -p ios --profile production --auto-submit` with their own team and check App Store Connect.
+   - The app code stays cross-platform and is checked on both platforms throughout, so iOS needs no extra work later.
 10. **Summary, recap and history import.**
     - Volume math, PRs and e1RM (unit tested).
     - Session summary screen and year-end recap screen, shareable as an image.
