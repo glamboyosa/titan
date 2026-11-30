@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, RefreshControl } from 'react-native';
+import { AppState } from 'react-native';
 
 import { Screen } from '@/components/screen';
 import { DayCard } from '@/components/today/day-card';
@@ -25,7 +25,6 @@ const TodayScreen = () => {
   const [selected, setSelected] = useState<LocalDate>();
   const [runs, setRuns] = useState<LoggedRun[]>();
   const [syncFailed, setSyncFailed] = useState<ActivitySource[]>([]);
-  const [refreshing, setRefreshing] = useState(false);
   const syncing = useRef<Promise<void> | null>(null);
 
   const block = training?.block;
@@ -65,15 +64,6 @@ const TodayScreen = () => {
     return () => subscription.remove();
   }, [thisWeek, syncRuns]);
 
-  const refresh = async () => {
-    setRefreshing(true);
-    try {
-      await syncRuns();
-    } finally {
-      setRefreshing(false);
-    }
-  };
-
   const writeRuns = async (write: Promise<unknown>) => {
     await write;
     await loadRuns();
@@ -90,7 +80,7 @@ const TodayScreen = () => {
     <Screen
       eyebrow={inBlock ? `${formatDay(today)} · Week ${todayPlan.week} of ${block.weeks}` : formatDay(today)}
       title="Today"
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
+      onRefresh={syncRuns}
       subtitle={inBlock ? `${block.name} · ${todayPlan.phase.note}` : block.name}>
       <WeekStrip
         block={weekBlock}
