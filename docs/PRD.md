@@ -43,7 +43,8 @@ Generic workout apps assume one plan, one device and one data source. Training h
 ## Non-goals
 
 - Apple Health and Health Connect. There is no Apple Watch, so Health data is incomplete and biased toward days with the Garmin. Skip both.
-- Social features, accounts, a backend server or cloud sync.
+- Social features, accounts, a backend server or cloud sync. Local notifications cover reminders, so no push backend is needed. Add a small Go backend on Vercel only if a feature needs server-triggered pushes, such as Strava webhooks.
+- Spotify. It's out of scope for v1.
 - Play Store distribution.
 - Nutrition, body-weight tracking or form video.
 
@@ -263,6 +264,19 @@ Each issue is a branch in a worktree, with the user as human-in-the-loop for rev
     - MIT licence, README and a secrets audit before the repo goes public.
     - Add Titan to the gbs home page as project 07 in the "MAKING" list (`src/pages/index.astro`), with a matching count bump.
     - Optionally add a notes page in the style of `katalepsis.astro`.
+    - Launch posts, all drafted for the user to approve and send themselves:
+      - a message to a friend about what was built
+      - a scheduled LinkedIn post with screenshots
+      - an X post quoting the post that inspired Titan
+13. **Local notifications.** Scheduled on the device with `expo-notifications`; no backend.
+    - a morning reminder naming today's session
+    - a nudge when a planned run slot is still open late in the week
+    - an alert when the rest timer ends while the app is in the background
+14. **Logo and sprite animation.**
+    - An animated Titan mark for the splash and the empty states.
+    - Small sprite animations for moments worth celebrating: a PR, a full week on plan, the year-end recap.
+    - Takes its direction from the user's other projects: pulse, katalepsis, conclave and glamboyosa.xyz/wishlist.
+    - Respects reduced motion.
 
 ## Risks
 
