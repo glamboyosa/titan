@@ -1,5 +1,28 @@
 # Spike: GymMaster door check-in
 
+## Start here
+
+This is a hand-off for a coding agent picking up the door check-in.
+
+- **Repo:** the Titan checkout, on GitHub at `glamboyosa/titan`. It's public, so never commit the gym's subdomain, API keys, tokens or personal data.
+- **Read first:**
+  - `AGENTS.md`: the stack (Expo SDK 58, Expo Router, pnpm) and the rule to check Expo's versioned docs before touching an Expo API
+  - `README.md`: setup, including `.env`
+  - this file
+- **Setup:**
+  - Run `pnpm install`. Use pnpm, not npm or Yarn.
+  - Copy `.env` from the owner. It holds `EXPO_PUBLIC_GYMMASTER_SUBDOMAIN` and the Strava keys; see the README's table.
+- **Run it on a phone:**
+
+  ```bash
+  pnpm exec expo start --go --tunnel
+  ```
+
+  Open the QR it prints in Expo Go. The camera, SecureStore and the GymMaster app hand-off only work on a real phone, not in Expo web. The server writes to `~/.expo`, so run it where it can.
+- **Logs:** GymMaster replies show up in that terminal as `[sync gymmaster] …` lines. They only appear in dev builds.
+- **Check your work:** run `pnpm lint`, `pnpm typecheck` and `pnpm test`. The kiosk tests are in `src/integrations/gymmaster/kiosk.test.ts`.
+- **Builds:** EAS builds the Android APK (`npx eas-cli@latest build --platform android --profile preview`). The phone's dev server is all you need while working on this.
+
 **Result:** partly solved. The gym uses GymMaster's documented kiosk flow: a screen at the door shows a QR, and the member's phone scans it. Titan scans that code itself. It first tries to check in with the member's saved GymMaster login. If GymMaster doesn't accept that, Titan hands the code to the official GymMaster app, which checks the member in. A gym test confirmed the hand-off. GymMaster turned down Titan's own call because it had no API key (see below).
 
 ## How the door works
