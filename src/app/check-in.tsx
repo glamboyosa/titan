@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { AppState, Platform, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { DoorScanner } from '@/components/check-in/door-scanner';
 import { QrCode } from '@/components/check-in/qr-code';
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
@@ -17,7 +18,6 @@ import {
   saveCheckInCode,
   type CheckInCode,
 } from '@/integrations/gymmaster/check-in';
-import { parseKioskCode, tryKioskCheckIn } from '@/integrations/gymmaster';
 import { ThemeProvider } from '@/theme/theme-provider';
 import { minTouch, space } from '@/theme/tokens';
 
@@ -66,7 +66,7 @@ const CheckIn = () => {
   const [code, setCode] = useState<CheckInCode | null>();
   const [replacing, setReplacing] = useState(false);
   const [error, setError] = useState<string>();
-  const [kiosk, setKiosk] = useState<string>();
+  const [scanning, setScanning] = useState(false);
 
   useEffect(() => {
     // A stored code that no longer parses is shown as missing, so a fresh scan replaces it.
@@ -98,22 +98,6 @@ const CheckIn = () => {
     }
   };
 
-  // The door screen's QR changes about every minute, so this photographs it and sends it straight away.
-  const checkInAtDoor = async () => {
-    setKiosk('Checking in…');
-    try {
-      const picked = await pickImage('camera');
-      if (picked.canceled) return setKiosk(undefined);
-      const payload = readCheckInPayload(await scanFromURLAsync(picked.assets[0].uri, ['qr']));
-      const door = payload ? parseKioskCode(payload) : null;
-      if (!door) return setKiosk('That isn’t the door screen’s check-in code. Try again closer.');
-      const reply = await tryKioskCheckIn(door);
-      setKiosk(`GymMaster replied ${reply.status}: ${reply.body || '(empty)'}`);
-    } catch (caught) {
-      setKiosk(caught instanceof Error ? caught.message : String(caught));
-    }
-  };
-
   return (
     <View
       style={{
@@ -138,18 +122,13 @@ const CheckIn = () => {
       <Text variant="display" size="xl" accessibilityRole="header">
         Check in
       </Text>
-      {Platform.OS !== 'web' && (
-        <View style={{ gap: space.sm }}>
-          <Button label="Scan the door screen" forward onPress={checkInAtDoor} />
-          {kiosk && (
-            <Text selectable accessibilityLiveRegion="polite">
-              {kiosk}
-            </Text>
-          )}
-        </View>
+      {scanning ? (
+        <DoorScanner onClose={() => setScanning(false)} />
+      ) : (
+        Platform.OS !== 'web' && <Button label="Scan the door screen" forward onPress={() => setScanning(true)} />
       )}
 
-      {code === undefined ? null : showing ? (
+      {scanning || code === undefined ? null : showing ? (
         <>
           {/* Keyed so React mounts a fresh View instead of reusing the scan view's, which would never report a layout. */}
           <View

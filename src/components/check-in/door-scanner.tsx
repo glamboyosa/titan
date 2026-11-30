@@ -1,0 +1,92 @@
+import { CameraView, useCameraPermissions } from 'expo-camera';
+import * as Haptics from 'expo-haptics';
+import { useRef, useState } from 'react';
+import { Linking, StyleSheet, View } from 'react-native';
+
+import { Button } from '@/components/ui/button';
+import { Text } from '@/components/ui/text';
+import { parseKioskCode, tryKioskCheckIn } from '@/integrations/gymmaster';
+import { space } from '@/theme/tokens';
+
+type Outcome = { kind: 'working' } | { kind: 'in' } | { kind: 'handed-off'; reason: string } | { kind: 'error'; message: string };
+
+/** GymMaster answers JSON; anything with an error, or a non-2xx status, didn't check the member in. */
+const accepted = (status: number, body: string) => {
+  if (status < 200 || status >= 300) return false;
+  try {
+    const json = JSON.parse(body) as { error?: unknown };
+    return !json.error;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Scans the QR on the gym's door screen. Titan checks in with the member's own saved GymMaster login;
+ * if GymMaster won't take that, the same code goes to the official app, which knows what to do with it.
+ */
+export const DoorScanner = ({ onClose }: { onClose: () => void }) => {
+  const [permission, requestPermission] = useCameraPermissions();
+  const [outcome, setOutcome] = useState<Outcome>();
+  // The camera reports the same code many times a second; only the first one is acted on.
+  const handled = useRef(false);
+
+  const onScan = async (data: string) => {
+    if (handled.current) return;
+    const door = parseKioskCode(data);
+    if (!door) return;
+    handled.current = true;
+    setOutcome({ kind: 'working' });
+    try {
+      const reply = await tryKioskCheckIn(door);
+      if (accepted(reply.status, reply.body)) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        setOutcome({ kind: 'in' });
+        return;
+      }
+      await Linking.openURL(data);
+      setOutcome({ kind: 'handed-off', reason: `GymMaster replied ${reply.status}: ${reply.body || '(empty)'}` });
+    } catch (caught) {
+      setOutcome({ kind: 'error', message: caught instanceof Error ? caught.message : String(caught) });
+    }
+  };
+
+  if (!permission) return null;
+  if (!permission.granted) {
+    return (
+      <View style={{ gap: space.md }}>
+        <Text>Titan needs the camera to read the door screen’s code.</Text>
+        <Button label="Allow camera" onPress={requestPermission} />
+        <Button label="Cancel" variant="secondary" onPress={onClose} />
+      </View>
+    );
+  }
+
+  return (
+    <View style={{ flex: 1, gap: space.md }}>
+      {outcome ? (
+        <View style={{ flex: 1, gap: space.sm, justifyContent: 'center' }} accessibilityLiveRegion="polite">
+          <Text variant="display" size="lg">
+            {outcome.kind === 'working' ? 'Checking in…' : outcome.kind === 'in' ? 'You’re in' : outcome.kind === 'handed-off' ? 'Opened the gym app' : 'Didn’t work'}
+          </Text>
+          {outcome.kind === 'handed-off' && <Text tone="muted" selectable>{outcome.reason}</Text>}
+          {outcome.kind === 'error' && <Text selectable>{outcome.message}</Text>}
+        </View>
+      ) : (
+        <View style={{ flex: 1, overflow: 'hidden' }}>
+          <CameraView
+            style={StyleSheet.absoluteFill}
+            facing="back"
+            barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+            onBarcodeScanned={({ data }) => onScan(data)}
+          />
+        </View>
+      )}
+      <Button
+        label={outcome && outcome.kind !== 'working' ? 'Done' : 'Cancel'}
+        variant="secondary"
+        onPress={onClose}
+      />
+    </View>
+  );
+};
