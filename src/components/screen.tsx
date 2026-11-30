@@ -13,6 +13,9 @@ export const Screen = ({ eyebrow, title, children }: Props) => {
   const insets = useSafeAreaInsets();
   return (
     <ScrollView
+      // Lets a tap on a button land while the keyboard is up, and scrolls focused fields above it on iOS.
+      keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
       contentContainerStyle={{
         paddingTop: insets.top + space.lg,
         paddingHorizontal: space.lg,
