@@ -1,11 +1,12 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { titanBuild } from '@/data/titan-build';
-import type { Away, Block, LocalDate, RunType } from '@/data/types';
+import type { Away, Block, Evidence, LocalDate, LoggedRun, RunType } from '@/data/types';
+import type { ActivitySource } from '@/integrations/types';
 
 export const databaseName = 'titan.db';
 
-const schemaVersion = 1;
+const schemaVersion = 2;
 
 /**
  * Runs once per launch before any screen reads the database (SQLiteProvider `onInit`).
@@ -67,6 +68,16 @@ export const initializeDatabase = async (db: SQLiteDatabase) => {
         JSON.stringify(titanBuild),
       );
     }
+    if (row.user_version < 2) {
+      // `type_picked` marks a run type the user chose, which sync never overwrites.
+      await db.execAsync(`
+        ALTER TABLE evidence ADD COLUMN type_picked INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE sync_state (
+          source TEXT PRIMARY KEY NOT NULL CHECK (source IN ('garmin', 'strava', 'gymmaster')),
+          synced_on TEXT NOT NULL
+        );
+      `);
+    }
     await db.execAsync(`PRAGMA user_version = ${schemaVersion}`);
   });
 };
@@ -86,11 +97,78 @@ export const deleteAway = (db: SQLiteDatabase, id: number) => db.runAsync('DELET
 
 /**
  * Runs recorded between two dates, inclusive, at most one per day: Garmin, Strava and a manual tick
- * often report the same run. `runType` is null until classified or picked by the user.
+ * often report the same run. A type the user picked wins over a classified one. `runType` is null
+ * until classified or picked.
  */
 export const listRuns = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>
-  db.getAllAsync<{ date: LocalDate; runType: RunType | null }>(
-    "SELECT date, MAX(run_type) AS runType FROM evidence WHERE kind = 'run' AND date BETWEEN ? AND ? GROUP BY date ORDER BY date",
+  db.getAllAsync<LoggedRun>(
+    `SELECT date,
+       COALESCE(MAX(CASE WHEN type_picked = 1 THEN run_type END), MAX(run_type)) AS runType,
+       MAX(duration_min) AS durationMin
+     FROM evidence WHERE kind = 'run' AND date BETWEEN ? AND ? GROUP BY date ORDER BY date`,
     from,
     to,
+  );
+
+/** The most recent synced runs shorter than `maxMinutes` with a distance, newest first, for pace history. */
+export const listRecentShortRuns = (db: SQLiteDatabase, maxMinutes: number, limit: number) =>
+  db.getAllAsync<Pick<Evidence, 'source' | 'externalId' | 'durationMin' | 'distanceKm'>>(
+    `SELECT source, external_id AS externalId, duration_min AS durationMin, distance_km AS distanceKm
+     FROM evidence WHERE kind = 'run' AND duration_min > 0 AND duration_min < ? AND distance_km > 0
+     ORDER BY date DESC LIMIT ?`,
+    maxMinutes,
+    limit,
+  );
+
+/**
+ * Inserts synced evidence, or refreshes a row already synced under the same source and id. A run
+ * type the user picked is kept.
+ */
+export const upsertEvidence = (db: SQLiteDatabase, evidence: Evidence) =>
+  db.runAsync(
+    `INSERT INTO evidence (date, source, kind, run_type, external_id, duration_min, distance_km)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (source, external_id) DO UPDATE SET
+       date = excluded.date,
+       kind = excluded.kind,
+       run_type = CASE WHEN type_picked = 1 THEN run_type ELSE excluded.run_type END,
+       duration_min = excluded.duration_min,
+       distance_km = excluded.distance_km`,
+    evidence.date,
+    evidence.source,
+    evidence.kind,
+    evidence.runType,
+    evidence.externalId,
+    evidence.durationMin,
+    evidence.distanceKm,
+  );
+
+/** The "Ran today?" tick: one manual run per day, keyed by its date, with the type the user chose. */
+export const tickRun = (db: SQLiteDatabase, date: LocalDate, runType: RunType) =>
+  db.runAsync(
+    `INSERT INTO evidence (date, source, kind, run_type, external_id, type_picked)
+     VALUES (?, 'manual', 'run', ?, ?, 1)
+     ON CONFLICT (source, external_id) DO UPDATE SET run_type = excluded.run_type, type_picked = 1`,
+    date,
+    runType,
+    date,
+  );
+
+/** Sets the type of a day's run on every source that reported it, and pins it against sync. */
+export const setRunType = (db: SQLiteDatabase, date: LocalDate, runType: RunType) =>
+  db.runAsync("UPDATE evidence SET run_type = ?, type_picked = 1 WHERE kind = 'run' AND date = ?", runType, date);
+
+export const getSyncedOn = async (db: SQLiteDatabase, source: ActivitySource) => {
+  const row = await db.getFirstAsync<{ syncedOn: LocalDate }>(
+    'SELECT synced_on AS syncedOn FROM sync_state WHERE source = ?',
+    source,
+  );
+  return row?.syncedOn ?? null;
+};
+
+export const setSyncedOn = (db: SQLiteDatabase, source: ActivitySource, date: LocalDate) =>
+  db.runAsync(
+    'INSERT INTO sync_state (source, synced_on) VALUES (?, ?) ON CONFLICT (source) DO UPDATE SET synced_on = excluded.synced_on',
+    source,
+    date,
   );
