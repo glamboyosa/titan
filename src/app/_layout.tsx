@@ -5,6 +5,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 
+import { DevImport } from '@/components/dev-import';
 import { databaseName, initializeDatabase } from '@/data/db';
 import { fontAssets } from '@/theme/fonts';
 import { ThemeProvider, useTheme } from '@/theme/theme-provider';
@@ -39,6 +40,7 @@ const RootLayout = () => {
   return (
     <ThemeProvider>
       <SQLiteProvider databaseName={databaseName} onInit={initializeDatabase}>
+        <DevImport />
         <RootStack />
       </SQLiteProvider>
     </ThemeProvider>

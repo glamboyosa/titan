@@ -7,7 +7,7 @@ import type { ActivitySource } from '@/integrations/types';
 
 export const databaseName = 'titan.db';
 
-const schemaVersion = 4;
+export const schemaVersion = 4;
 
 /**
  * Runs once per launch before any screen reads the database (SQLiteProvider `onInit`).

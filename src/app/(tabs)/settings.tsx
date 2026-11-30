@@ -6,6 +6,7 @@ import { Platform, TextInput, View } from 'react-native';
 import { openAIKeyEnding, removeOpenAIKey, saveOpenAIKey } from '@/ai/openai-key';
 import { LoginSheet, type LoginPage } from '@/components/login-sheet';
 import { Screen } from '@/components/screen';
+import { DataSection } from '@/components/settings/data-section';
 import { Button } from '@/components/ui/button';
 import { Rule } from '@/components/ui/rule';
 import { Text } from '@/components/ui/text';
@@ -476,6 +477,8 @@ const SettingsScreen = () => (
       AI
     </Text>
     <OpenAIKey />
+    <Rule weight="heavy" />
+    <DataSection />
   </Screen>
 );
 
