@@ -1,4 +1,4 @@
-import { deleteItemAsync, getItemAsync, setItemAsync } from '@/integrations/secure-storage';
+import { connectionStore, SignInExpiredError } from '@/integrations/connection';
 import type { ActivityKind, ExternalActivity } from '@/integrations/types';
 
 type StravaToken = { accessToken: string; refreshToken: string; expiresAt: number };
@@ -11,11 +11,15 @@ type StravaActivity = {
   distance: number;
 };
 
-const tokenKey = 'strava.token';
+const store = connectionStore<StravaToken>('strava');
 const apiUrl = 'https://www.strava.com/api/v3';
 const pageSize = 200;
 // Refresh an hour early, as gbs does, so a pull never starts with a token about to lapse.
 const refreshMarginSec = 3600;
+// Strava accepts `localhost` redirects for any app. The login sheet stops the web view before it
+// loads this address, so nothing needs to listen there.
+const redirectUri = 'http://localhost/strava';
+const scope = 'activity:read_all';
 
 /** The Strava app credentials, inlined from EXPO_PUBLIC_ env vars at build time. */
 export const stravaCredentials = () => {
@@ -25,10 +29,45 @@ export const stravaCredentials = () => {
   return { clientId, clientSecret };
 };
 
+/** Strava's consent page, which hands back an authorization code on `redirectUri`. */
+export const stravaAuthorizeUrl = () => {
+  const params = new URLSearchParams({
+    client_id: stravaCredentials().clientId,
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    approval_prompt: 'auto',
+    scope,
+  });
+  return `https://www.strava.com/oauth/mobile/authorize?${params.toString()}`;
+};
+
+export type StravaRedirect = { code: string } | { error: string };
+
+/** Reads Strava's redirect back to Titan; null for any other page the login passes through. */
+export const parseStravaRedirect = (url: string): StravaRedirect | null => {
+  if (!url.startsWith(`${redirectUri}?`)) return null;
+  const params = new URLSearchParams(url.slice(redirectUri.length + 1));
+  const error = params.get('error');
+  if (error === 'access_denied') return { error: 'Strava access was declined' };
+  if (error) return { error: `Strava login failed: ${error}` };
+  const code = params.get('code');
+  if (!code) return { error: 'Strava sent no authorization code' };
+  // The consent page lets the user untick private activities, which leaves a token that can't list them.
+  if (!params.get('scope')?.split(',').includes(scope)) {
+    return { error: 'Strava needs access to all activities, including private ones' };
+  }
+  return { code };
+};
+
 const requestToken = async (params: Record<string, string>): Promise<StravaToken> => {
   const { clientId, clientSecret } = stravaCredentials();
   const body = new URLSearchParams({ client_id: clientId, client_secret: clientSecret, ...params });
   const response = await fetch(`${apiUrl}/oauth/token`, { method: 'POST', body });
+  // Strava answers a revoked or reused refresh token with 400 or 401.
+  if (params.grant_type === 'refresh_token' && (response.status === 400 || response.status === 401)) {
+    await store.expire();
+    throw new SignInExpiredError('Strava');
+  }
   if (!response.ok) throw new Error(`Strava token request failed with ${response.status}`);
   const json = await response.json();
   if (
@@ -40,35 +79,34 @@ const requestToken = async (params: Record<string, string>): Promise<StravaToken
   }
   // Strava rotates refresh tokens, so the returned one always replaces the stored one.
   const token = { accessToken: json.access_token, refreshToken: json.refresh_token, expiresAt: json.expires_at };
-  await setItemAsync(tokenKey, JSON.stringify(token));
+  await store.write(token);
   return token;
 };
 
-/** Trades the authorization code from the OAuth redirect for tokens and stores them. */
-export const exchangeStravaCode = async (code: string) => {
+/** Trades the authorization code from the redirect for tokens and stores them. */
+export const connectStrava = async (code: string) => {
   await requestToken({ code, grant_type: 'authorization_code' });
 };
 
-const readToken = async (): Promise<StravaToken | null> => {
-  const stored = await getItemAsync(tokenKey);
-  return stored ? (JSON.parse(stored) as StravaToken) : null;
-};
+const refresh = (token: StravaToken) => requestToken({ grant_type: 'refresh_token', refresh_token: token.refreshToken });
 
 const getToken = async (): Promise<StravaToken> => {
-  const token = await readToken();
+  const token = await store.read();
   if (!token) throw new Error('Strava is not connected');
   const nowSec = Math.floor(Date.now() / 1000);
   if (token.expiresAt > nowSec + refreshMarginSec) return token;
-  return requestToken({ grant_type: 'refresh_token', refresh_token: token.refreshToken });
+  return refresh(token);
 };
 
-export const isStravaConnected = async () => (await readToken()) !== null;
+export const stravaStatus = store.status;
+
+export const isStravaConnected = store.isConnected;
 
 /**
  * Forgets the stored tokens. It does not call Strava's deauthorize endpoint: that revokes every
  * token for the athlete and app, and the app is shared with gbs.
  */
-export const disconnectStrava = () => deleteItemAsync(tokenKey);
+export const disconnectStrava = store.clear;
 
 const stravaKinds: Record<string, ActivityKind> = {
   WeightTraining: 'strength',
@@ -121,7 +159,7 @@ export const fetchSince = async (since: Date): Promise<ExternalActivity[]> => {
     let response = await fetchPage(token.accessToken, after, page);
     if (response.status === 401) {
       // The token was revoked or rotated elsewhere before its expiry: refresh once and retry.
-      token = await requestToken({ grant_type: 'refresh_token', refresh_token: token.refreshToken });
+      token = await refresh(token);
       response = await fetchPage(token.accessToken, after, page);
     }
     if (!response.ok) throw new Error(`Strava activities request failed with ${response.status}`);

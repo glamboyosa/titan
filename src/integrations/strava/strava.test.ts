@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, jest } from '@jest/globals';
 
-import { getItemAsync, setItemAsync } from '@/integrations/secure-storage';
-import { fetchSince, normalizeStravaActivity } from '@/integrations/strava';
+import { deleteItemAsync, getItemAsync, setItemAsync } from '@/integrations/secure-storage';
+import { fetchSince, normalizeStravaActivity, parseStravaRedirect, stravaStatus } from '@/integrations/strava';
 import { fakeResponse, mockFetch, secondsFromNow } from '@/integrations/test-utils';
 
 jest.mock('@/integrations/secure-storage', () => {
@@ -21,8 +21,10 @@ const activity = (id: number, sportType = 'Run') => ({
   distance: 5000,
 });
 
-const storeToken = (expiresAt: number) =>
-  setItemAsync('strava.token', JSON.stringify({ accessToken: 'old', refreshToken: 'refresh-1', expiresAt }));
+const storeToken = async (expiresAt: number) => {
+  await setItemAsync('strava.login', JSON.stringify({ accessToken: 'old', refreshToken: 'refresh-1', expiresAt }));
+  await deleteItemAsync('strava.expired');
+};
 
 describe('Strava fetchSince', () => {
   beforeAll(() => {
@@ -55,7 +57,7 @@ describe('Strava fetchSince', () => {
     expect(refreshBody.get('grant_type')).toBe('refresh_token');
     expect(refreshBody.get('refresh_token')).toBe('refresh-1');
     expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe('Bearer new');
-    expect(JSON.parse((await getItemAsync('strava.token'))!).refreshToken).toBe('refresh-2');
+    expect(JSON.parse((await getItemAsync('strava.login'))!).refreshToken).toBe('refresh-2');
   });
 
   it('refreshes and retries once when Strava rejects a token early', async () => {
@@ -68,6 +70,22 @@ describe('Strava fetchSince', () => {
       .mockResolvedValueOnce(fakeResponse([activity(1)]));
 
     await expect(fetchSince(new Date('2026-11-01T00:00:00Z'))).resolves.toHaveLength(1);
+  });
+
+  it('asks for a new sign-in when Strava refuses the refresh token', async () => {
+    await storeToken(secondsFromNow(600));
+    mockFetch().mockResolvedValueOnce(fakeResponse({ message: 'Bad Request' }, { status: 400 }));
+
+    await expect(fetchSince(new Date('2026-11-01T00:00:00Z'))).rejects.toThrow('sign in again');
+    expect(await stravaStatus()).toBe('expired');
+  });
+
+  it('keeps a stored token when a refresh fails for another reason', async () => {
+    await storeToken(secondsFromNow(600));
+    mockFetch().mockResolvedValueOnce(fakeResponse({}, { status: 503 }));
+
+    await expect(fetchSince(new Date('2026-11-01T00:00:00Z'))).rejects.toThrow('503');
+    expect(await stravaStatus()).toBe('connected');
   });
 
   it('keeps paging until a page comes back short', async () => {
@@ -104,6 +122,31 @@ describe('normalizeStravaActivity', () => {
       kind: 'run',
       durationMin: 30,
       distanceKm: 5,
+    });
+  });
+});
+
+describe('parseStravaRedirect', () => {
+  it('ignores pages that are not the redirect', () => {
+    expect(parseStravaRedirect('https://www.strava.com/login')).toBeNull();
+    expect(parseStravaRedirect('http://localhost/stravax?code=abc')).toBeNull();
+  });
+
+  it('reads the code when the full scope was granted', () => {
+    expect(parseStravaRedirect('http://localhost/strava?state=&code=abc123&scope=read,activity:read_all')).toEqual({
+      code: 'abc123',
+    });
+  });
+
+  it('refuses a grant without private activities', () => {
+    expect(parseStravaRedirect('http://localhost/strava?state=&code=abc123&scope=read,activity:read')).toEqual({
+      error: 'Strava needs access to all activities, including private ones',
+    });
+  });
+
+  it('reports a declined consent', () => {
+    expect(parseStravaRedirect('http://localhost/strava?state=&error=access_denied')).toEqual({
+      error: 'Strava access was declined',
     });
   });
 });
