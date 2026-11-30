@@ -3,6 +3,7 @@ import { Modal, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 
+import { decideNavigation } from '@/components/login-navigation';
 import { Text } from '@/components/ui/text';
 import { useTheme } from '@/theme/theme-provider';
 import { border, minTouch, space } from '@/theme/tokens';
@@ -118,7 +119,14 @@ export const LoginSheet = <T,>({ title, url, capture, withForms, onCapture, onCl
             injectedJavaScriptBeforeContentLoaded={withForms ? reportForms : undefined}
             injectedJavaScript={`${withForms ? reportForms : ''}${reportPage} true;`}
             onMessage={onMessage}
-            onShouldStartLoadWithRequest={(request) => !check({ url: request.url })}
+            // The library opens any URL outside its whitelist with Linking before asking the handler
+            // below, so every URL is let through to `decideNavigation`, which blocks app links.
+            originWhitelist={['*']}
+            onShouldStartLoadWithRequest={(request) =>
+              decideNavigation(request.url, (pageUrl) => check({ url: pageUrl })) === 'load'
+            }
+            // Pages that open a new window (target=_blank) load in this view instead (Android; iOS does this already).
+            setSupportMultipleWindows={false}
             onNavigationStateChange={(state) => check({ url: state.url })}
             style={{ flex: 1, backgroundColor: colors.paper }}
           />

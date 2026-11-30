@@ -29,7 +29,10 @@ export const stravaCredentials = () => {
   return { clientId, clientSecret };
 };
 
-/** Strava's consent page, which hands back an authorization code on `redirectUri`. */
+/**
+ * Strava's consent page, which hands back an authorization code on `redirectUri`. This is the web
+ * flow: `/oauth/mobile/authorize` is a universal link that opens the Strava app instead.
+ */
 export const stravaAuthorizeUrl = () => {
   const params = new URLSearchParams({
     client_id: stravaCredentials().clientId,
@@ -38,7 +41,7 @@ export const stravaAuthorizeUrl = () => {
     approval_prompt: 'auto',
     scope,
   });
-  return `https://www.strava.com/oauth/mobile/authorize?${params.toString()}`;
+  return `https://www.strava.com/oauth/authorize?${params.toString()}`;
 };
 
 export type StravaRedirect = { code: string } | { error: string };
