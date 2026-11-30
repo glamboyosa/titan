@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { View } from 'react-native';
+import { Alert, Linking, View } from 'react-native';
 
 import { Marker } from '@/components/ui/marker';
 import { PressScale } from '@/components/ui/press-scale';
 import { Rule } from '@/components/ui/rule';
 import { Segmented } from '@/components/ui/segmented';
 import { Text } from '@/components/ui/text';
+import { nrcRunUrl, pickGuidedRun } from '@/data/nrc-runs';
 import { formatDay } from '@/data/schedule';
 import type { LocalDate, LoggedRun, RunTarget, RunType } from '@/data/types';
 import { minTouch, space } from '@/theme/tokens';
@@ -83,12 +84,17 @@ export const RunsCard = ({ left, runs, today, onTick, onChangeType }: Props) => 
       {left.map((target) => (
         <View key={target.type}>
           <Rule />
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: space.md }}>
+          <PressScale
+            accessibilityRole="link"
+            accessibilityLabel={`${runNames[target.type]}, ${target.minMinutes} to ${target.maxMinutes} minutes`}
+            accessibilityHint="Opens a random guided run of this length in Nike Run Club"
+            onPress={() => Linking.openURL(nrcRunUrl(pickGuidedRun(target).id)).catch(() => Alert.alert('Couldn’t open Nike Run Club'))}
+            style={{ minHeight: minTouch + 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <Text>{runNames[target.type]}</Text>
             <Text variant="bodyStrong" numeric>
-              {target.minMinutes}–{target.maxMinutes} min
+              {target.minMinutes}–{target.maxMinutes} min →
             </Text>
-          </View>
+          </PressScale>
         </View>
       ))}
       {runs.length > 0 && (
