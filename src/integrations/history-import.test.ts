@@ -55,4 +55,20 @@ describe('importGarminStrength', () => {
     expect(await importGarminStrength(db)).toEqual({ days: 0, sets: 0 });
     expect((await listSetsBetween(db, '2025-03-03', '2025-03-03')).map((set) => set.source)).toEqual(['titan']);
   });
+
+  it('reports progress through the strength activities', async () => {
+    jest.mocked(garmin.fetchSince).mockResolvedValue([
+      strength('1001', '2025-03-03T18:00:00'),
+      strength('1003', '2025-03-05T18:00:00'),
+    ]);
+    const progress: [number, number][] = [];
+
+    await importGarminStrength(db, (done, total) => progress.push([done, total]));
+
+    expect(progress).toEqual([
+      [0, 2],
+      [1, 2],
+      [2, 2],
+    ]);
+  });
 });

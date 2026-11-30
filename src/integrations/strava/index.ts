@@ -1,4 +1,5 @@
 import { connectionStore, SignInExpiredError } from '@/integrations/connection';
+import { logSync } from '@/integrations/sync-log';
 import type { ActivityKind, ExternalActivity } from '@/integrations/types';
 
 type StravaToken = { accessToken: string; refreshToken: string; expiresAt: number };
@@ -16,9 +17,9 @@ const apiUrl = 'https://www.strava.com/api/v3';
 const pageSize = 200;
 // Refresh an hour early, as gbs does, so a pull never starts with a token about to lapse.
 const refreshMarginSec = 3600;
-// Strava accepts `localhost` redirects for any app. The login sheet stops the web view before it
-// loads this address, so nothing needs to listen there.
-const redirectUri = 'http://localhost/strava';
+// Strava accepts any scheme whose host is `localhost`. Neither sign-in path loads this address:
+// the system browser sheet hands it straight back to Titan, and the login sheet stops before it.
+export const stravaRedirectUri = 'titan://localhost/strava';
 const scope = 'activity:read_all';
 
 /** The Strava app credentials, inlined from EXPO_PUBLIC_ env vars at build time. */
@@ -30,13 +31,13 @@ export const stravaCredentials = () => {
 };
 
 /**
- * Strava's consent page, which hands back an authorization code on `redirectUri`. This is the web
+ * Strava's consent page, which hands back an authorization code on `stravaRedirectUri`. This is the web
  * flow: `/oauth/mobile/authorize` is a universal link that opens the Strava app instead.
  */
 export const stravaAuthorizeUrl = () => {
   const params = new URLSearchParams({
     client_id: stravaCredentials().clientId,
-    redirect_uri: redirectUri,
+    redirect_uri: stravaRedirectUri,
     response_type: 'code',
     approval_prompt: 'auto',
     scope,
@@ -44,12 +45,26 @@ export const stravaAuthorizeUrl = () => {
   return `https://www.strava.com/oauth/authorize?${params.toString()}`;
 };
 
+// Pages Strava's sign-in and consent steps use. "Sign in with Google" returns through /o_auth.
+const signInPaths = ['/login', '/session', '/oauth/', '/o_auth/', '/register', '/api/'];
+
+/**
+ * True for a Strava page outside sign-in and consent, such as the dashboard or a legal page,
+ * where Strava can land after login instead of returning to the consent page.
+ */
+export const isStravaDetour = (url: string) => {
+  const match = url.match(/^https:\/\/(?:www\.)?strava\.com(\/[^?#]*)?(?:[?#]|$)/);
+  if (!match) return false;
+  const path = match[1] ?? '/';
+  return !signInPaths.some((prefix) => path.startsWith(prefix));
+};
+
 export type StravaRedirect = { code: string } | { error: string };
 
 /** Reads Strava's redirect back to Titan; null for any other page the login passes through. */
 export const parseStravaRedirect = (url: string): StravaRedirect | null => {
-  if (!url.startsWith(`${redirectUri}?`)) return null;
-  const params = new URLSearchParams(url.slice(redirectUri.length + 1));
+  if (!url.startsWith(`${stravaRedirectUri}?`)) return null;
+  const params = new URLSearchParams(url.slice(stravaRedirectUri.length + 1));
   const error = params.get('error');
   if (error === 'access_denied') return { error: 'Strava access was declined' };
   if (error) return { error: `Strava login failed: ${error}` };
@@ -170,6 +185,7 @@ export const fetchSince = async (since: Date): Promise<ExternalActivity[]> => {
     if (!Array.isArray(json) || !json.every(isStravaActivity)) {
       throw new Error('Strava activities response has an unexpected shape');
     }
+    logSync('strava', `page ${page}: ${json.length} activities`);
     activities.push(...json.map(normalizeStravaActivity));
     if (json.length < pageSize) return activities;
   }

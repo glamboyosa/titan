@@ -7,7 +7,7 @@ import type { ActivitySource } from '@/integrations/types';
 
 export const databaseName = 'titan.db';
 
-const schemaVersion = 3;
+const schemaVersion = 4;
 
 /**
  * Runs once per launch before any screen reads the database (SQLiteProvider `onInit`).
@@ -84,6 +84,20 @@ export const initializeDatabase = async (db: SQLiteDatabase) => {
       await db.execAsync(`
         DROP INDEX blocks_one_active;
         ALTER TABLE blocks DROP COLUMN active;
+      `);
+    }
+    if (row.user_version < 4) {
+      // `sync_runs` keeps each source's last good sync and last failure for Settings. Clearing
+      // `sync_state` makes the next sync pull full history: first syncs used to reach back 28 days.
+      await db.execAsync(`
+        CREATE TABLE sync_runs (
+          source TEXT PRIMARY KEY NOT NULL CHECK (source IN ('garmin', 'strava', 'gymmaster')),
+          synced_at TEXT,
+          imported INTEGER,
+          failed_at TEXT,
+          error TEXT
+        );
+        DELETE FROM sync_state;
       `);
     }
     await db.execAsync(`PRAGMA user_version = ${schemaVersion}`);
@@ -311,4 +325,40 @@ export const setSyncedOn = (db: SQLiteDatabase, source: ActivitySource, date: Lo
     'INSERT INTO sync_state (source, synced_on) VALUES (?, ?) ON CONFLICT (source) DO UPDATE SET synced_on = excluded.synced_on',
     source,
     date,
+  );
+
+/**
+ * One source's sync record: its last good sync (when, and how many items it imported) and its
+ * last failure. A good sync clears the failure; a failure keeps the last good sync.
+ */
+export type SyncRun = {
+  syncedAt: string | null;
+  imported: number | null;
+  failedAt: string | null;
+  error: string | null;
+};
+
+export const getSyncRun = (db: SQLiteDatabase, source: ActivitySource) =>
+  db.getFirstAsync<SyncRun>(
+    'SELECT synced_at AS syncedAt, imported, failed_at AS failedAt, error FROM sync_runs WHERE source = ?',
+    source,
+  );
+
+export const recordSyncSuccess = (db: SQLiteDatabase, source: ActivitySource, syncedAt: string, imported: number) =>
+  db.runAsync(
+    `INSERT INTO sync_runs (source, synced_at, imported) VALUES (?, ?, ?)
+     ON CONFLICT (source) DO UPDATE SET synced_at = excluded.synced_at, imported = excluded.imported,
+       failed_at = NULL, error = NULL`,
+    source,
+    syncedAt,
+    imported,
+  );
+
+export const recordSyncFailure = (db: SQLiteDatabase, source: ActivitySource, failedAt: string, error: string) =>
+  db.runAsync(
+    `INSERT INTO sync_runs (source, failed_at, error) VALUES (?, ?, ?)
+     ON CONFLICT (source) DO UPDATE SET failed_at = excluded.failed_at, error = excluded.error`,
+    source,
+    failedAt,
+    error,
   );

@@ -7,7 +7,7 @@ const stravaCapture = (url: string) => parseStravaRedirect(url) !== null;
 
 describe('decideNavigation', () => {
   it('captures the Strava redirect so it never loads', () => {
-    expect(decideNavigation('http://localhost/strava?state=&code=abc&scope=read,activity:read_all', stravaCapture)).toBe(
+    expect(decideNavigation('titan://localhost/strava?state=&code=abc&scope=read,activity:read_all', stravaCapture)).toBe(
       'captured',
     );
   });
@@ -39,10 +39,11 @@ describe('decideNavigation', () => {
     expect(decideNavigation('titan-callback://done', () => true)).toBe('captured');
   });
 
-  it('loads, rather than captures, a lookalike of the redirect', () => {
-    expect(decideNavigation('http://localhost.evil.example/strava?code=abc&scope=activity:read_all', stravaCapture)).toBe(
-      'load',
+  it('never captures a lookalike of the redirect', () => {
+    expect(decideNavigation('titan://localhost.evil.example/strava?code=abc&scope=activity:read_all', stravaCapture)).toBe(
+      'blocked',
     );
-    expect(decideNavigation('https://evil.example/?next=http://localhost/strava?code=abc', stravaCapture)).toBe('load');
+    expect(decideNavigation('http://localhost/strava?code=abc&scope=activity:read_all', stravaCapture)).toBe('load');
+    expect(decideNavigation('https://evil.example/?next=titan://localhost/strava?code=abc', stravaCapture)).toBe('load');
   });
 });

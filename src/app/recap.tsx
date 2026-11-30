@@ -69,7 +69,7 @@ const RecapScreen = () => {
   const [year, setYear] = useState<string>();
   const [recap, setRecap] = useState<Recap>();
   const [garmin, setGarmin] = useState(false);
-  const [importing, setImporting] = useState(false);
+  const [importing, setImporting] = useState<{ done: number; total: number } | null>(null);
   const [importNote, setImportNote] = useState<string>();
 
   const thisYear = training?.today.slice(0, 4);
@@ -109,11 +109,15 @@ const RecapScreen = () => {
   }, [load]);
 
   const runImport = async () => {
-    setImporting(true);
+    setImporting({ done: 0, total: 0 });
     setImportNote(undefined);
     try {
-      const { days, sets } = await importGarminStrength(db);
-      setImportNote(`Imported ${sets} sets from ${days} sessions.`);
+      const { days, sets } = await importGarminStrength(db, (done, total) => setImporting({ done, total }));
+      setImportNote(
+        days === 0
+          ? 'Garmin has no strength sessions with sets to import.'
+          : `Imported ${sets} sets from ${days} ${days === 1 ? 'day' : 'days'} of training.`,
+      );
       const loaded = await load();
       if (loaded) {
         setYears(loaded.years);
@@ -122,7 +126,7 @@ const RecapScreen = () => {
     } catch (error) {
       setImportNote(`Couldn’t import: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
-      setImporting(false);
+      setImporting(null);
     }
   };
 
@@ -197,7 +201,18 @@ const RecapScreen = () => {
 
       {garmin && (
         <View style={{ gap: space.sm }}>
-          <Button label={importing ? 'Importing…' : 'Import Garmin history'} variant="secondary" disabled={importing} onPress={runImport} />
+          <Button
+            label={
+              !importing
+                ? 'Import Garmin history'
+                : importing.total > 0
+                  ? `Importing ${importing.done} of ${importing.total}…`
+                  : 'Importing…'
+            }
+            variant="secondary"
+            disabled={importing !== null}
+            onPress={runImport}
+          />
           {importNote && (
             <Text tone="muted" accessibilityLiveRegion="polite">
               {importNote}

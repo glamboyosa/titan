@@ -1,8 +1,10 @@
 import { beforeAll, describe, expect, it, jest } from '@jest/globals';
 
 import { deleteItemAsync, getItemAsync, setItemAsync } from '@/integrations/secure-storage';
-import { fetchSince, normalizeStravaActivity, parseStravaRedirect, stravaStatus } from '@/integrations/strava';
+import { fetchSince, isStravaDetour, normalizeStravaActivity, parseStravaRedirect, stravaStatus } from '@/integrations/strava';
 import { fakeResponse, mockFetch, secondsFromNow } from '@/integrations/test-utils';
+
+jest.mock('@/integrations/sync-log', () => ({ logSync: jest.fn() }));
 
 jest.mock('@/integrations/secure-storage', () => {
   const memory = new Map<string, string>();
@@ -129,24 +131,48 @@ describe('normalizeStravaActivity', () => {
 describe('parseStravaRedirect', () => {
   it('ignores pages that are not the redirect', () => {
     expect(parseStravaRedirect('https://www.strava.com/login')).toBeNull();
-    expect(parseStravaRedirect('http://localhost/stravax?code=abc')).toBeNull();
+    expect(parseStravaRedirect('titan://localhost/stravax?code=abc')).toBeNull();
   });
 
   it('reads the code when the full scope was granted', () => {
-    expect(parseStravaRedirect('http://localhost/strava?state=&code=abc123&scope=read,activity:read_all')).toEqual({
+    expect(parseStravaRedirect('titan://localhost/strava?state=&code=abc123&scope=read,activity:read_all')).toEqual({
       code: 'abc123',
     });
   });
 
   it('refuses a grant without private activities', () => {
-    expect(parseStravaRedirect('http://localhost/strava?state=&code=abc123&scope=read,activity:read')).toEqual({
+    expect(parseStravaRedirect('titan://localhost/strava?state=&code=abc123&scope=read,activity:read')).toEqual({
       error: 'Strava needs access to all activities, including private ones',
     });
   });
 
   it('reports a declined consent', () => {
-    expect(parseStravaRedirect('http://localhost/strava?state=&error=access_denied')).toEqual({
+    expect(parseStravaRedirect('titan://localhost/strava?state=&error=access_denied')).toEqual({
       error: 'Strava access was declined',
     });
+  });
+});
+
+describe('isStravaDetour', () => {
+  it.each([
+    'https://www.strava.com/login',
+    'https://www.strava.com/session',
+    'https://www.strava.com/oauth/authorize?client_id=1',
+    'https://www.strava.com/o_auth/google?code=x',
+    'https://accounts.google.com/o/oauth2/auth',
+    'titan://localhost/strava?code=abc',
+  ])('keeps %s, which is part of signing in', (url) => {
+    expect(isStravaDetour(url)).toBe(false);
+  });
+
+  it.each(['https://www.strava.com/dashboard', 'https://www.strava.com/legal/privacy', 'https://strava.com/', 'https://www.strava.com'])(
+    'treats %s as a detour',
+    (url) => {
+      expect(isStravaDetour(url)).toBe(true);
+    },
+  );
+
+  it('ignores lookalike hosts', () => {
+    expect(isStravaDetour('https://www.strava.com.evil.example/dashboard')).toBe(false);
   });
 });

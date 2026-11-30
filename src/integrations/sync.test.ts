@@ -1,17 +1,18 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { getSyncedOn, initializeDatabase, listRuns, setRunType, tickRun } from '@/data/db';
+import { getSyncedOn, getSyncRun, initializeDatabase, listRuns, setRunType, setSyncedOn, tickRun } from '@/data/db';
 import * as garmin from '@/integrations/garmin';
 import * as gymmaster from '@/integrations/gymmaster';
 import * as strava from '@/integrations/strava';
-import { syncActivities, toEvidence } from '@/integrations/sync';
+import { historyStart, syncActivities, toEvidence } from '@/integrations/sync';
 import { openTestDatabase, type NodeDatabase } from '@/integrations/test-utils';
 import type { ExternalActivity } from '@/integrations/types';
 
 jest.mock('@/integrations/garmin', () => ({ isGarminConnected: jest.fn(), fetchSince: jest.fn() }));
 jest.mock('@/integrations/strava', () => ({ isStravaConnected: jest.fn(), fetchSince: jest.fn() }));
 jest.mock('@/integrations/gymmaster', () => ({ isGymMasterConnected: jest.fn(), fetchSince: jest.fn() }));
+jest.mock('@/integrations/sync-log', () => ({ logSync: jest.fn() }));
 
 const run = (externalId: string, startedAt: string, durationMin: number, distanceKm?: number): ExternalActivity => ({
   source: 'strava',
@@ -59,7 +60,7 @@ describe('syncActivities', () => {
     await initializeDatabase(db);
   });
 
-  it('pulls only from connected sources, from four weeks back on the first sync', async () => {
+  it('pulls only from connected sources, from the start of history on the first sync', async () => {
     connect({ stravaOn: true });
     jest.mocked(strava.fetchSince).mockResolvedValue([run('1', '2026-11-30T07:00:00', 40, 7)]);
 
@@ -67,7 +68,7 @@ describe('syncActivities', () => {
 
     expect(garmin.fetchSince).not.toHaveBeenCalled();
     expect(gymmaster.fetchSince).not.toHaveBeenCalled();
-    expect(jest.mocked(strava.fetchSince).mock.calls[0][0]).toEqual(new Date(2026, 10, 2));
+    expect(jest.mocked(strava.fetchSince).mock.calls[0][0]).toEqual(historyStart);
     expect(await listRuns(db, '2026-11-30', '2026-12-06')).toEqual([
       { date: '2026-11-30', runType: 'long', durationMin: 40 },
     ]);
@@ -139,6 +140,73 @@ describe('syncActivities', () => {
     expect(await getSyncedOn(db, 'strava')).toBeNull();
     expect(await getSyncedOn(db, 'gymmaster')).toBe('2026-11-30');
     expect(sqlite.prepare("SELECT kind FROM evidence WHERE source = 'gymmaster'").all()).toEqual([{ kind: 'visit' }]);
+    expect(await getSyncRun(db, 'strava')).toEqual({
+      syncedAt: null,
+      imported: null,
+      failedAt: now.toISOString(),
+      error: 'Strava activities request failed with 500',
+    });
+    expect(await getSyncRun(db, 'gymmaster')).toEqual({
+      syncedAt: now.toISOString(),
+      imported: 1,
+      failedAt: null,
+      error: null,
+    });
+  });
+
+  it('keeps the last good sync when a later one fails, and clears the failure on the next good one', async () => {
+    connect({ gymmasterOn: true });
+    const visit = { source: 'gymmaster' as const, externalId: 'v1', startedAt: '2026-11-29T17:55:00', kind: 'visit' as const };
+    jest.mocked(gymmaster.fetchSince).mockResolvedValueOnce([visit]);
+    await syncActivities(db, new Date(2026, 10, 29, 9, 0));
+    jest.mocked(gymmaster.fetchSince).mockRejectedValueOnce(new Error('GymMaster visit request failed with 502'));
+    await syncActivities(db, now);
+
+    expect(await getSyncRun(db, 'gymmaster')).toEqual({
+      syncedAt: new Date(2026, 10, 29, 9, 0).toISOString(),
+      imported: 1,
+      failedAt: now.toISOString(),
+      error: 'GymMaster visit request failed with 502',
+    });
+
+    jest.mocked(gymmaster.fetchSince).mockResolvedValueOnce([]);
+    await syncActivities(db, new Date(2026, 11, 1, 9, 0));
+    expect(await getSyncRun(db, 'gymmaster')).toMatchObject({ imported: 0, failedAt: null, error: null });
+  });
+
+  it('records a failure from checking the connection too', async () => {
+    connect({});
+    jest.mocked(garmin.isGarminConnected).mockRejectedValue(new Error('SecureStore is unavailable'));
+
+    expect(await syncActivities(db, now)).toEqual({ failed: ['garmin'] });
+    expect(await getSyncRun(db, 'garmin')).toMatchObject({ error: 'SecureStore is unavailable' });
+  });
+
+  it('covers the same days again after a failed sync', async () => {
+    connect({ stravaOn: true });
+    jest.mocked(strava.fetchSince).mockResolvedValueOnce([]);
+    await syncActivities(db, new Date(2026, 10, 20, 9, 0));
+    jest.mocked(strava.fetchSince).mockRejectedValueOnce(new Error('Strava activities request failed with 503'));
+    await syncActivities(db, now);
+    jest.mocked(strava.fetchSince).mockResolvedValueOnce([]);
+    await syncActivities(db, new Date(2026, 11, 1, 9, 0));
+
+    // Both later syncs start a day before the last good one (Nov 20).
+    expect(jest.mocked(strava.fetchSince).mock.calls[1][0]).toEqual(new Date(2026, 10, 19));
+    expect(jest.mocked(strava.fetchSince).mock.calls[2][0]).toEqual(new Date(2026, 10, 19));
+    expect(await getSyncRun(db, 'strava')).toMatchObject({ imported: 0, error: null });
+  });
+
+  it('counts only activities that became evidence as imported', async () => {
+    connect({ stravaOn: true });
+    jest.mocked(strava.fetchSince).mockResolvedValue([
+      run('1', '2026-11-30T07:00:00', 40, 7),
+      { source: 'strava', externalId: '2', startedAt: '2026-11-29T12:00:00', kind: 'walk', durationMin: 30 },
+    ]);
+
+    await syncActivities(db, now);
+
+    expect(await getSyncRun(db, 'strava')).toMatchObject({ imported: 1, error: null });
   });
 });
 
@@ -165,11 +233,23 @@ describe('initializeDatabase', () => {
 
     await initializeDatabase(db);
 
-    expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 });
+    expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
     expect(sqlite.prepare('SELECT run_type, type_picked FROM evidence').all()).toEqual([
       { run_type: 'easy', type_picked: 0 },
     ]);
     expect(await getSyncedOn(db, 'strava')).toBeNull();
+  });
+
+  it('clears sync dates from version 3, so the next sync pulls full history', async () => {
+    const { db } = openTestDatabase();
+    await initializeDatabase(db);
+    await setSyncedOn(db, 'gymmaster', '2026-11-29');
+    await db.execAsync('DROP TABLE sync_runs; PRAGMA user_version = 3;');
+
+    await initializeDatabase(db);
+
+    expect(await getSyncedOn(db, 'gymmaster')).toBeNull();
+    expect(await getSyncRun(db, 'gymmaster')).toBeNull();
   });
 });
 
