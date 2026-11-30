@@ -126,16 +126,25 @@ export const addAway = (db: SQLiteDatabase, away: Omit<Away, 'id'>) =>
 export const deleteAway = (db: SQLiteDatabase, id: number) => db.runAsync('DELETE FROM away WHERE id = ?', id);
 
 /**
- * Runs recorded between two dates, inclusive, at most one per day: Garmin, Strava and a manual tick
- * often report the same run. A type the user picked wins over a classified one. `runType` is null
- * until classified or picked.
+ * Runs between two dates, inclusive, one per day. When several sources report it, Strava's copy
+ * wins, then Garmin's, then a manual tick, so a day's length and guessed type come from one
+ * recording. A copy with no length (a recording that stopped at once) loses to any copy with one.
+ * A type the user picked wins over any guess; `runType` is null until classified or picked.
  */
 export const listRuns = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>
   db.getAllAsync<LoggedRun>(
-    `SELECT date,
-       COALESCE(MAX(CASE WHEN type_picked = 1 THEN run_type END), MAX(run_type)) AS runType,
-       MAX(duration_min) AS durationMin
-     FROM evidence WHERE kind = 'run' AND date BETWEEN ? AND ? GROUP BY date ORDER BY date`,
+    `WITH ranked AS (
+       SELECT date, run_type, duration_min,
+         MAX(CASE WHEN type_picked = 1 THEN run_type END) OVER (PARTITION BY date) AS picked,
+         ROW_NUMBER() OVER (
+           PARTITION BY date
+           ORDER BY COALESCE(duration_min, 0) = 0 AND source != 'manual',
+             CASE source WHEN 'strava' THEN 0 WHEN 'garmin' THEN 1 ELSE 2 END, duration_min DESC
+         ) AS rank
+       FROM evidence WHERE kind = 'run' AND date BETWEEN ? AND ?
+     )
+     SELECT date, COALESCE(picked, run_type) AS runType, duration_min AS durationMin
+     FROM ranked WHERE rank = 1 ORDER BY date`,
     from,
     to,
   );

@@ -129,6 +129,37 @@ describe('syncActivities', () => {
     ]);
   });
 
+  it('takes a day’s run from Strava over Garmin, and from Garmin when Strava has none', async () => {
+    connect({ stravaOn: true, garminOn: true });
+    jest.mocked(strava.fetchSince).mockResolvedValue([
+      run('s1', '2026-11-30T07:00:00', 28), // easy by length
+      run('s2', '2026-12-02T07:00:00', 0), // a recording that stopped at once
+    ]);
+    jest.mocked(garmin.fetchSince).mockResolvedValue([
+      { ...run('g1', '2026-11-30T07:00:00', 31), source: 'garmin' }, // long by length
+      { ...run('g2', '2026-12-01T07:00:00', 36), source: 'garmin' },
+      { ...run('g3', '2026-12-02T07:00:00', 50), source: 'garmin' },
+    ]);
+    await syncActivities(db, now);
+
+    expect(await listRuns(db, '2026-11-30', '2026-12-02')).toEqual([
+      { date: '2026-11-30', runType: 'easy', durationMin: 28 },
+      { date: '2026-12-01', runType: 'long', durationMin: 36 },
+      { date: '2026-12-02', runType: 'long', durationMin: 50 },
+    ]);
+  });
+
+  it('keeps a synced run’s length under a manual tick’s type', async () => {
+    connect({ stravaOn: true });
+    jest.mocked(strava.fetchSince).mockResolvedValue([run('s1', '2026-11-30T07:00:00', 40)]);
+    await tickRun(db, '2026-11-30', 'speed');
+    await syncActivities(db, now);
+
+    expect(await listRuns(db, '2026-11-30', '2026-11-30')).toEqual([
+      { date: '2026-11-30', runType: 'speed', durationMin: 40 },
+    ]);
+  });
+
   it('keeps syncing other sources when one fails, and keeps the failed one’s sync date', async () => {
     connect({ stravaOn: true, gymmasterOn: true });
     jest.mocked(strava.fetchSince).mockRejectedValue(new Error('Strava activities request failed with 500'));
