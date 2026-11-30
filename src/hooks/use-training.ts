@@ -19,7 +19,13 @@ export const useTraining = () => {
 
   const reload = useCallback(async () => {
     const [block, away] = await Promise.all([getActiveBlock(db), listAway(db)]);
-    setTraining({ block, away, today: toLocalDate(new Date()) });
+    // Keep the same block object when nothing changed, so screens keyed on it (an open
+    // session's draft weight) don't reset every time the app comes back to the foreground.
+    setTraining((previous) => ({
+      block: previous?.block && JSON.stringify(previous.block) === JSON.stringify(block) ? previous.block : block,
+      away,
+      today: toLocalDate(new Date()),
+    }));
   }, [db]);
 
   useFocusEffect(

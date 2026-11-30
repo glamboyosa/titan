@@ -94,3 +94,40 @@ export const listRuns = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>
     from,
     to,
   );
+
+export type SetLog = { id: number; exercise: string; setIndex: number; weightKg: number; reps: number };
+
+export const listSetsOn = (db: SQLiteDatabase, date: LocalDate) =>
+  db.getAllAsync<SetLog>(
+    "SELECT id, exercise, set_index AS setIndex, weight_kg AS weightKg, reps FROM set_logs WHERE date = ? AND source = 'titan' ORDER BY completed_at",
+    date,
+  );
+
+/** The sets of the most recent earlier session that included this exercise. */
+export const lastSessionSets = async (db: SQLiteDatabase, exercise: string, before: LocalDate) => {
+  const row = await db.getFirstAsync<{ date: LocalDate }>(
+    // Imported Garmin sets can't tell arms apart, so only sets logged in Titan drive suggestions.
+    "SELECT MAX(date) AS date FROM set_logs WHERE exercise = ? AND date < ? AND source = 'titan'",
+    exercise,
+    before,
+  );
+  if (!row?.date) return [];
+  return db.getAllAsync<{ weightKg: number; reps: number }>(
+    "SELECT weight_kg AS weightKg, reps FROM set_logs WHERE exercise = ? AND date = ? AND source = 'titan' ORDER BY set_index",
+    exercise,
+    row.date,
+  );
+};
+
+export const insertSet = (db: SQLiteDatabase, set: Omit<SetLog, 'id'> & { date: LocalDate }) =>
+  db.runAsync(
+    "INSERT INTO set_logs (date, exercise, set_index, weight_kg, reps, completed_at, source) VALUES (?, ?, ?, ?, ?, ?, 'titan')",
+    set.date,
+    set.exercise,
+    set.setIndex,
+    set.weightKg,
+    set.reps,
+    new Date().toISOString(),
+  );
+
+export const deleteSet = (db: SQLiteDatabase, id: number) => db.runAsync('DELETE FROM set_logs WHERE id = ?', id);

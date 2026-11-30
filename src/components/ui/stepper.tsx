@@ -1,9 +1,10 @@
-import { View } from 'react-native';
+import { useState } from 'react';
+import { TextInput, View } from 'react-native';
 
 import { PressScale } from '@/components/ui/press-scale';
 import { Text } from '@/components/ui/text';
 import { useTheme } from '@/theme/theme-provider';
-import { border, minTouch, space } from '@/theme/tokens';
+import { border, fonts, minTouch, space } from '@/theme/tokens';
 
 type Props = {
   label: string;
@@ -14,13 +15,30 @@ type Props = {
   onChange: (value: number) => void;
 };
 
-/** Thumb-sized −/+ control for weights and reps, so logging a set never needs the keyboard. */
+// Two decimals is finer than any plate, and stops repeated 2.5 kg steps drifting into 12.499999.
+const round = (value: number) => Number(value.toFixed(2));
+
+/**
+ * Thumb-sized −/+ control for weights and reps. Tapping the number types a value directly,
+ * for big jumps such as a first session's starting weight.
+ */
 export const Stepper = ({ label, value, step, min = 0, unit, onChange }: Props) => {
   const { colors } = useTheme();
-  // Round to the step's precision so repeated 2.5 kg steps never drift into 12.499999.
-  const decimals = (String(step).split('.')[1] ?? '').length;
-  const change = (delta: number) =>
-    onChange(Math.max(min, Number((value + delta).toFixed(decimals))));
+  const [typing, setTyping] = useState<string>();
+  // Whole-number steps (reps, seconds) never take a fraction, even when typed.
+  const clean = (next: number) => Math.max(min, Number.isInteger(step) ? Math.round(next) : round(next));
+  const change = (delta: number) => {
+    setTyping(undefined);
+    onChange(clean(value + delta));
+  };
+  // Typed values apply on every keystroke: iOS decimal pads have no return key, and a tap on
+  // "Log set" must see the number on screen without waiting for the field to blur.
+  const type = (text: string) => {
+    setTyping(text);
+    // Typed text is the one genuine string input here; commas cover locales that use them as decimals.
+    const typed = Number(text.replace(',', '.'));
+    if (text.trim() !== '' && Number.isFinite(typed)) onChange(clean(typed));
+  };
 
   // Drawn as bars rather than glyphs: the display face has no true minus sign, so − and + never matched.
   const bar = { position: 'absolute' as const, backgroundColor: colors.ink };
@@ -53,17 +71,45 @@ export const Stepper = ({ label, value, step, min = 0, unit, onChange }: Props) 
           accessible
           accessibilityRole="adjustable"
           accessibilityLabel={label}
-          accessibilityValue={{ text: `${value.toFixed(decimals)}${unit ? ` ${unit}` : ''}` }}
-          accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-          onAccessibilityAction={(event) =>
-            change(event.nativeEvent.actionName === 'increment' ? step : -step)
-          }
+          accessibilityValue={{ text: `${value}${unit ? ` ${unit}` : ''}` }}
+          accessibilityHint="Double tap to type a value"
+          accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }, { name: 'activate' }]}
+          onAccessibilityAction={(event) => {
+            const action = event.nativeEvent.actionName;
+            if (action === 'activate') setTyping(String(value));
+            else change(action === 'increment' ? step : -step);
+          }}
           style={{ flex: 1, flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: space.xs }}>
           {/* The display face has proportional digits; the value sits centred between fixed
               buttons, so a width change re-centres the number without moving the controls. */}
-          <Text variant="display" size="lg">
-            {value.toFixed(decimals)}
-          </Text>
+          {typing === undefined ? (
+            <Text variant="display" size="lg" onPress={() => setTyping(String(value))}>
+              {value}
+            </Text>
+          ) : (
+            <TextInput
+              autoFocus
+              value={typing}
+              onChangeText={type}
+              onBlur={() => setTyping(undefined)}
+              onSubmitEditing={() => setTyping(undefined)}
+              keyboardType="decimal-pad"
+              returnKeyType="done"
+              selectTextOnFocus
+              accessibilityLabel={label}
+              style={{
+                minWidth: 72,
+                textAlign: 'center',
+                fontFamily: fonts.display,
+                fontSize: 40,
+                color: colors.ink,
+                borderBottomWidth: border.heavy,
+                borderColor: colors.ink,
+                outlineWidth: 0,
+                padding: 0,
+              }}
+            />
+          )}
           {unit && <Text variant="label">{unit}</Text>}
         </View>
         {control(step, 'Increase')}

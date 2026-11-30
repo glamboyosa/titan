@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
 
@@ -49,7 +50,12 @@ const TodayScreen = () => {
         onSelect={setSelected}
         onShiftWeek={(weeks) => setSelected(addDays(weekStart, weeks * 7))}
       />
-      <DayCard key={day} plan={dayPlan(block, day, training.away)} dateLabel={day === today ? 'Today' : formatDay(day)} />
+      <DayCard
+        key={day}
+        plan={dayPlan(block, day, training.away)}
+        dateLabel={day === today ? 'Today' : formatDay(day)}
+        onStart={day <= today ? () => router.push({ pathname: '/session/[date]', params: { date: day } }) : undefined}
+      />
       <Rule weight="heavy" />
       {left && <RunsCard left={left} />}
     </Screen>

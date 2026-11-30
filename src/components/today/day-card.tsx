@@ -1,6 +1,7 @@
 import { View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
+import { Button } from '@/components/ui/button';
 import { Marker } from '@/components/ui/marker';
 import { Rule } from '@/components/ui/rule';
 import { Text } from '@/components/ui/text';
@@ -12,10 +13,15 @@ import { space } from '@/theme/tokens';
 const prescription = (exercise: ExerciseTemplate) =>
   `${exercise.sets} × ${exercise.repMin}–${exercise.repMax}${exercise.measure === 'seconds' ? ' s' : ''}`;
 
-type Props = { plan: DayPlan; dateLabel: string };
+type Props = {
+  plan: DayPlan;
+  dateLabel: string;
+  /** Shown on session days that can be logged: today and earlier, never the future. */
+  onStart?: () => void;
+};
 
 /** What the selected day asks for: the session, a rest day, an away day or nothing at all. */
-export const DayCard = ({ plan, dateLabel }: Props) => {
+export const DayCard = ({ plan, dateLabel, onStart }: Props) => {
   const { colors } = useTheme();
 
   const content = (() => {
@@ -59,6 +65,11 @@ export const DayCard = ({ plan, dateLabel }: Props) => {
           </View>
         ))}
         <Rule />
+        {onStart && (
+          <View style={{ marginTop: space.sm }}>
+            <Button label={`Start ${plan.session.title}`} forward onPress={onStart} />
+          </View>
+        )}
       </View>
     );
   })();

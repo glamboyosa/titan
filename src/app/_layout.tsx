@@ -18,6 +18,7 @@ const RootStack = () => {
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.paper } }}>
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="session/[date]" options={{ presentation: 'fullScreenModal' }} />
       </Stack>
     </>
   );
