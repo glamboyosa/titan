@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { chatGPTPrompt, chatGPTUrl, parsePastedBlock } from '@/ai/chatgpt';
+import { chatGPTPrompt, chatGPTUrl, looksLikePlan, parsePastedBlock } from '@/ai/chatgpt';
 import { titanBuild } from '@/data/titan-build';
 
 const { id: _id, ...seed } = titanBuild;
@@ -50,5 +50,31 @@ describe('parsePastedBlock', () => {
 
   it('asks for a paste when the field is empty', () => {
     expect(() => parsePastedBlock('   ', request)).toThrow('Paste the JSON ChatGPT replied with');
+  });
+});
+
+describe('parsePastedBlock without remembered dates', () => {
+  it("keeps the plan's own dates when the app no longer knows what it asked for", () => {
+    expect(parsePastedBlock(JSON.stringify({ ...seed, weeks: 8 }), null)).toEqual(seed);
+  });
+});
+
+describe('looksLikePlan', () => {
+  it.each([
+    ['raw JSON', json],
+    ['a ```json fence with text around it', `Here you go:\n\`\`\`json\n${json}\n\`\`\`\nEnjoy`],
+  ])('spots a plan in %s', (_label, text) => {
+    expect(looksLikePlan(text)).toBe(true);
+  });
+
+  it.each([
+    ['the prompt Titan copied, whose schema is JSON', chatGPTPrompt(request)],
+    ['plain text', 'Remember to buy oats'],
+    ['a link', 'https://chatgpt.com/share/abc'],
+    ['JSON that is not a plan', '{"weeks": 8}'],
+    ['broken JSON', '{"phases": ['],
+    ['nothing', ''],
+  ])('ignores %s', (_label, text) => {
+    expect(looksLikePlan(text)).toBe(false);
   });
 });

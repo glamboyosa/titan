@@ -14,6 +14,10 @@ import { ThemeProvider, useTheme } from '@/theme/theme-provider';
 
 SplashScreen.preventAutoHideAsync();
 
+// A deep link that cold-starts the app (the Shortcut's import-plan) still has the tabs underneath,
+// so the sheet it opens can close.
+export const unstable_settings = { anchor: '(tabs)' };
+
 const RootStack = () => {
   const { colors, scheme } = useTheme();
   useNotificationScheduler();
@@ -27,6 +31,7 @@ const RootStack = () => {
         <Stack.Screen name="recap" />
         <Stack.Screen name="check-in" options={{ presentation: 'fullScreenModal' }} />
         <Stack.Screen name="new-block" options={{ presentation: 'formSheet', sheetGrabberVisible: true }} />
+        <Stack.Screen name="import-plan" options={{ presentation: 'transparentModal', animation: 'none' }} />
       </Stack>
     </>
   );

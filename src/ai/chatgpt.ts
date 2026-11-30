@@ -1,4 +1,4 @@
-import { blockSchema, buildInput, instructions, readBlock, type BlockRequest } from '@/ai/block-prompt';
+import { blockSchema, buildInput, instructions, readBlock, type BlockDates, type BlockRequest } from '@/ai/block-prompt';
 import type { BlockDraft } from '@/ai/validate-block';
 
 /**
@@ -20,13 +20,36 @@ ${JSON.stringify(blockSchema)}`;
  */
 export const chatGPTUrl = (request: BlockRequest) => `https://chatgpt.com/?q=${encodeURIComponent(chatGPTPrompt(request))}`;
 
-/**
- * Reads a block pasted from ChatGPT: the bare JSON, or JSON inside a code fence with text around it.
- * The block is one object, so it runs from the first `{` to the last `}`.
- */
-export const parsePastedBlock = (text: string, request: BlockRequest): BlockDraft => {
-  if (text.trim() === '') throw new Error('Paste the JSON ChatGPT replied with');
+/** The block is one object, so its JSON runs from the first `{` to the last `}`, fenced or not. */
+const sliceObject = (text: string) => {
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
-  return readBlock(start === -1 || end < start ? text : text.slice(start, end + 1), request, 'ChatGPT');
+  return start === -1 || end < start ? text : text.slice(start, end + 1);
+};
+
+/**
+ * Reads a block pasted or sent back from ChatGPT: the bare JSON, or JSON inside a code fence with
+ * text around it.
+ */
+export const parsePastedBlock = (text: string, dates: BlockDates | null): BlockDraft => {
+  if (text.trim() === '') throw new Error('Paste the JSON ChatGPT replied with');
+  return readBlock(sliceObject(text), dates, 'ChatGPT');
+};
+
+/**
+ * Whether clipboard text is worth offering as a plan: JSON with a block's phases and sessions.
+ * It stays quiet about anything else, including the prompt Titan copied, whose schema is JSON too.
+ */
+export const looksLikePlan = (text: string) => {
+  try {
+    const parsed: unknown = JSON.parse(sliceObject(text));
+    return (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      Array.isArray((parsed as Record<string, unknown>).phases) &&
+      Array.isArray((parsed as Record<string, unknown>).sessions)
+    );
+  } catch {
+    return false;
+  }
 };

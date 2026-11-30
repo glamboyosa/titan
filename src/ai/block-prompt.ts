@@ -3,6 +3,12 @@ import type { LocalDate } from '@/data/types';
 
 export type BlockRequest = { request: string; startDate: LocalDate; weeks: number };
 
+/**
+ * The dates a reply must match. Null when a plan arrives after the app restarted and no longer
+ * knows what it asked for; the plan's own dates then stand, still checked by the validator.
+ */
+export type BlockDates = Pick<BlockRequest, 'startDate' | 'weeks'>;
+
 /** Strict structured-output schema: every object closes its properties and lists them all as required. */
 const closed = (properties: Record<string, unknown>) => ({
   type: 'object',
@@ -86,7 +92,7 @@ export const buildInput = ({ request, startDate, weeks }: BlockRequest) =>
  * Turns a model's JSON reply into a checked block. The app fixes the start date and length, so a
  * block that comes back with different ones is rejected rather than quietly corrected.
  */
-export const readBlock = (json: string, request: BlockRequest, source: string): BlockDraft => {
+export const readBlock = (json: string, request: BlockDates | null, source: string): BlockDraft => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(json);
@@ -99,7 +105,7 @@ export const readBlock = (json: string, request: BlockRequest, source: string): 
   } catch (error) {
     throw new Error(`${source}'s block failed a check: ${(error as Error).message}`, { cause: error });
   }
-  if (block.startDate !== request.startDate || block.weeks !== request.weeks) {
+  if (request && (block.startDate !== request.startDate || block.weeks !== request.weeks)) {
     throw new Error(`${source} planned ${block.weeks} weeks from ${block.startDate} instead of the dates asked for`);
   }
   return block;
