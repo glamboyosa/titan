@@ -7,6 +7,7 @@ import { Screen } from '@/components/screen';
 import { DayCard } from '@/components/today/day-card';
 import { RunsCard } from '@/components/today/runs-card';
 import { WeekStrip } from '@/components/today/week-strip';
+import { Button } from '@/components/ui/button';
 import { Rule } from '@/components/ui/rule';
 import { Text } from '@/components/ui/text';
 import { listRuns, setRunType, tickRun } from '@/data/db';
@@ -78,6 +79,7 @@ const TodayScreen = () => {
       title="Today"
       onRefresh={refresh}
       subtitle={inBlock ? `${block.name} · ${todayPlan.phase.note}` : block.name}>
+      <Button label="Check in" variant="secondary" forward onPress={() => router.push('/check-in')} />
       <WeekStrip
         block={weekBlock}
         away={training.away}

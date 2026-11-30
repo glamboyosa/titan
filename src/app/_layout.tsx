@@ -22,6 +22,7 @@ const RootStack = () => {
         <Stack.Screen name="session/[date]" options={{ presentation: 'fullScreenModal' }} />
         <Stack.Screen name="summary/[date]" options={{ presentation: 'fullScreenModal' }} />
         <Stack.Screen name="recap" />
+        <Stack.Screen name="check-in" options={{ presentation: 'fullScreenModal' }} />
         <Stack.Screen name="new-block" options={{ presentation: 'formSheet', sheetGrabberVisible: true }} />
       </Stack>
     </>

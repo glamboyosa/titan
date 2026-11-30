@@ -7,8 +7,10 @@ type Theme = { scheme: Scheme; colors: (typeof colors)[Scheme] };
 
 const ThemeContext = createContext<Theme | null>(null);
 
-export const ThemeProvider = ({ children }: { children: ReactNode }) => {
-  const scheme: Scheme = useColorScheme() === 'dark' ? 'dark' : 'light';
+/** Follows the system scheme unless `scheme` pins one, as the check-in screen does for its white page. */
+export const ThemeProvider = ({ children, scheme: pinned }: { children: ReactNode; scheme?: Scheme }) => {
+  const system: Scheme = useColorScheme() === 'dark' ? 'dark' : 'light';
+  const scheme = pinned ?? system;
   return (
     <ThemeContext.Provider value={{ scheme, colors: colors[scheme] }}>{children}</ThemeContext.Provider>
   );

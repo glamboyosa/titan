@@ -36,7 +36,15 @@
       "expo-sqlite",
       "expo-secure-store",
       "expo-sharing",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Titan reads your gym's QR code from a screenshot.",
+          "cameraPermission": "Titan photographs your gym's QR code so it can show it at the door.",
+          "microphonePermission": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
