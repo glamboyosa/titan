@@ -1,9 +1,9 @@
 import { useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { TextInput, View } from 'react-native';
+import { Platform, TextInput, View } from 'react-native';
 
-import { hasOpenAIKey, removeOpenAIKey, saveOpenAIKey } from '@/ai/openai-key';
+import { openAIKeyEnding, removeOpenAIKey, saveOpenAIKey } from '@/ai/openai-key';
 import { LoginSheet, type LoginPage } from '@/components/login-sheet';
 import { Screen } from '@/components/screen';
 import { Button } from '@/components/ui/button';
@@ -293,17 +293,40 @@ const GymMasterConnection = () => {
   );
 };
 
-/** The OpenAI key for block generation: pasted once, kept in secure storage, never shown again. */
+/**
+ * The OpenAI key for block generation. A saved key only ever shows its last four characters; the
+ * full text is visible only in the field while a new key is typed or pasted.
+ */
 const OpenAIKey = () => {
   const { colors } = useTheme();
-  const [keySet, setKeySet] = useState<boolean | null>(null);
+  // undefined while checking, null when no key is saved.
+  const [ending, setEnding] = useState<string | null>();
+  const [mode, setMode] = useState<'view' | 'replacing' | 'removing'>('view');
   const [apiKey, setApiKey] = useState('');
-  const [confirming, setConfirming] = useState(false);
   const { busy, error, attempt } = useAttempt();
 
   useEffect(() => {
-    attempt(async () => setKeySet(await hasOpenAIKey()));
+    attempt(async () => {
+      try {
+        setEnding(await openAIKeyEnding());
+      } catch (caught) {
+        // An unreadable store still lets a key be saved.
+        setEnding(null);
+        throw caught;
+      }
+    });
   }, [attempt]);
+
+  // A key typed but not saved never waits on screen, or in the app switcher, for a return visit.
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        setApiKey('');
+        setMode('view');
+      },
+      [],
+    ),
+  );
 
   const ready = apiKey.trim() !== '' && !busy;
   const save = () =>
@@ -311,8 +334,12 @@ const OpenAIKey = () => {
     attempt(async () => {
       await saveOpenAIKey(apiKey.trim());
       setApiKey('');
-      setKeySet(true);
+      setMode('view');
+      setEnding(await openAIKeyEnding());
     });
+
+  const saved = typeof ending === 'string';
+  const entering = ending === null || mode === 'replacing';
 
   return (
     <View style={{ gap: space.md }}>
@@ -321,23 +348,36 @@ const OpenAIKey = () => {
           OpenAI
         </Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
-          <View style={{ width: 8, height: 8, backgroundColor: keySet ? colors.run : colors.rule }} />
-          <Text variant="label" tone={keySet ? 'run' : 'muted'}>
-            {keySet === null ? 'Checking' : keySet ? 'Key set' : 'No key'}
+          <View style={{ width: 8, height: 8, backgroundColor: saved ? colors.run : colors.rule }} />
+          <Text variant="label" tone={saved ? 'run' : 'muted'}>
+            {ending === undefined ? 'Checking' : saved ? 'Key set' : 'No key'}
           </Text>
         </View>
       </View>
-      {keySet === false && (
+      {/* After a failed read the error shows instead: a key may be saved but unreadable. */}
+      {ending === null && !error && <Text tone="muted">No OpenAI key is saved on this phone.</Text>}
+      {saved && (
+        <Text accessibilityLabel={`Key saved, ending in ${ending.split('').join(' ')}`}>
+          Key saved · <Text numeric>••••{ending}</Text>
+        </Text>
+      )}
+      {entering && (
         <>
           <View style={{ gap: space.xs }}>
-            <Text variant="label">API key</Text>
+            <Text variant="label">{saved ? 'New API key' : 'API key'}</Text>
+            {/* Shown as typed so a paste can be checked; it is cleared once saved. */}
             <TextInput
-              accessibilityLabel="OpenAI API key"
+              accessibilityLabel={saved ? 'New OpenAI API key' : 'OpenAI API key'}
               value={apiKey}
               onChangeText={setApiKey}
-              secureTextEntry
               autoCapitalize="none"
               autoCorrect={false}
+              autoComplete="off"
+              spellCheck={false}
+              importantForAutofill="no"
+              textContentType="none"
+              // Shown as typed, but Android keyboards still must not learn it.
+              keyboardType={Platform.OS === 'android' ? 'visible-password' : 'default'}
               returnKeyType="done"
               onSubmitEditing={save}
               style={{
@@ -353,34 +393,51 @@ const OpenAIKey = () => {
             />
           </View>
           <Button label="Save key" disabled={!ready} onPress={save} />
+          {saved && (
+            <Button
+              label="Cancel"
+              variant="secondary"
+              onPress={() => {
+                setApiKey('');
+                setMode('view');
+              }}
+            />
+          )}
         </>
       )}
-      {keySet &&
-        (confirming ? (
-          <View style={{ gap: space.sm }}>
-            <Text>Forget the OpenAI key on this phone?</Text>
-            <View style={{ flexDirection: 'row', gap: space.sm }}>
-              <View style={{ flex: 1 }}>
-                <Button label="Cancel" variant="secondary" onPress={() => setConfirming(false)} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Button
-                  label="Remove key"
-                  disabled={busy}
-                  onPress={() =>
-                    attempt(async () => {
-                      await removeOpenAIKey();
-                      setConfirming(false);
-                      setKeySet(false);
-                    })
-                  }
-                />
-              </View>
+      {saved && mode === 'removing' && (
+        <View style={{ gap: space.sm }}>
+          <Text>Forget the OpenAI key on this phone?</Text>
+          <View style={{ flexDirection: 'row', gap: space.sm }}>
+            <View style={{ flex: 1 }}>
+              <Button label="Cancel" variant="secondary" onPress={() => setMode('view')} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Button
+                label="Remove key"
+                disabled={busy}
+                onPress={() =>
+                  attempt(async () => {
+                    await removeOpenAIKey();
+                    setMode('view');
+                    setEnding(null);
+                  })
+                }
+              />
             </View>
           </View>
-        ) : (
-          <Button label="Remove key" variant="secondary" onPress={() => setConfirming(true)} />
-        ))}
+        </View>
+      )}
+      {saved && mode === 'view' && (
+        <View style={{ flexDirection: 'row', gap: space.sm }}>
+          <View style={{ flex: 1 }}>
+            <Button label="Replace" variant="secondary" onPress={() => setMode('replacing')} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Button label="Remove" variant="secondary" onPress={() => setMode('removing')} />
+          </View>
+        </View>
+      )}
       {error && <Text accessibilityLiveRegion="polite">{error}</Text>}
     </View>
   );
