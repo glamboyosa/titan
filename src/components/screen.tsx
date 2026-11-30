@@ -1,21 +1,28 @@
-import type { ReactNode } from 'react';
-import { ScrollView, View } from 'react-native';
+import type { ReactElement, ReactNode } from 'react';
+import { ScrollView, View, type RefreshControlProps } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Rule } from '@/components/ui/rule';
 import { Text } from '@/components/ui/text';
 import { space } from '@/theme/tokens';
 
-type Props = { eyebrow?: string; title: string; subtitle?: string; children?: ReactNode };
+type Props = {
+  eyebrow?: string;
+  title: string;
+  subtitle?: string;
+  refreshControl?: ReactElement<RefreshControlProps>;
+  children?: ReactNode;
+};
 
 /** Page frame shared by every tab: mono eyebrow, display title, heavy rule, then content. */
-export const Screen = ({ eyebrow, title, subtitle, children }: Props) => {
+export const Screen = ({ eyebrow, title, subtitle, refreshControl, children }: Props) => {
   const insets = useSafeAreaInsets();
   return (
     <ScrollView
       // Lets a tap on a button land while the keyboard is up, and scrolls focused fields above it on iOS.
       keyboardShouldPersistTaps="handled"
       automaticallyAdjustKeyboardInsets
+      refreshControl={refreshControl}
       contentContainerStyle={{
         paddingTop: insets.top + space.lg,
         paddingHorizontal: space.lg,

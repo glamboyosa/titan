@@ -52,3 +52,21 @@ export type Block = {
 };
 
 export type Away = { id: number; startDate: LocalDate; endDate: LocalDate; note: string };
+
+export type EvidenceSource = 'log' | 'garmin' | 'strava' | 'gymmaster' | 'manual';
+
+export type EvidenceKind = 'strength' | 'run' | 'visit';
+
+/** One piece of proof that a day was trained, as stored in the `evidence` table. */
+export type Evidence = {
+  date: LocalDate;
+  source: EvidenceSource;
+  kind: EvidenceKind;
+  runType: RunType | null;
+  externalId: string;
+  durationMin: number | null;
+  distanceKm: number | null;
+};
+
+/** One day's run for this week's card: sources that report the same day merge into one. */
+export type LoggedRun = { date: LocalDate; runType: RunType | null; durationMin: number | null };

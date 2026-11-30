@@ -1,4 +1,4 @@
-import { runsLeft } from '@/data/runs';
+import { classifyRun, runsLeft } from '@/data/runs';
 import { titanBuild } from '@/data/titan-build';
 
 const types = (targets: ReturnType<typeof runsLeft>) => targets.map((target) => target.type);
@@ -25,5 +25,33 @@ describe('runsLeft', () => {
   it('never goes below zero when there are more runs than targets', () => {
     const runs = [{ runType: null }, { runType: null }, { runType: null }, { runType: null }];
     expect(runsLeft(targets, runs)).toEqual([]);
+  });
+});
+
+describe('classifyRun', () => {
+  // Median of these is 6 min/km.
+  const history = [5.5, 6, 6.5];
+
+  it('calls 30 minutes or more a long run, whatever the pace', () => {
+    expect(classifyRun({ durationMin: 30, distanceKm: 6 }, history)).toBe('long');
+  });
+
+  it('calls a short run faster than the median pace a speed run', () => {
+    expect(classifyRun({ durationMin: 20, distanceKm: 4 }, history)).toBe('speed');
+  });
+
+  it('calls a short run at or slower than the median pace an easy run', () => {
+    expect(classifyRun({ durationMin: 18, distanceKm: 3 }, history)).toBe('easy');
+    expect(classifyRun({ durationMin: 21, distanceKm: 3 }, history)).toBe('easy');
+  });
+
+  it('falls back to duration alone without a distance or enough history', () => {
+    expect(classifyRun({ durationMin: 20, distanceKm: null }, history)).toBe('easy');
+    expect(classifyRun({ durationMin: 20, distanceKm: 4 }, [6, 6.5])).toBe('easy');
+    expect(classifyRun({ durationMin: 40, distanceKm: null }, [])).toBe('long');
+  });
+
+  it('leaves a run with no duration untyped', () => {
+    expect(classifyRun({ durationMin: null, distanceKm: 5 }, history)).toBeNull();
   });
 });
