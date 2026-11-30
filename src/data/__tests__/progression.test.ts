@@ -19,14 +19,14 @@ describe('suggestNext', () => {
     expect(suggestNext(legPress, [], weekOne)).toBeNull();
   });
 
-  it('adds 2.5 kg on a machine once every set hits the top of the range', () => {
+  it('adds 5 kg on a machine once every set hits the top of the range', () => {
     const last = [{ weightKg: 100, reps: 12 }, { weightKg: 100, reps: 12 }, { weightKg: 100, reps: 12 }];
-    expect(suggestNext(legPress, last, weekOne)).toEqual({ weightKg: 102.5, reps: 8 });
+    expect(suggestNext(legPress, last, weekOne)).toEqual({ weightKg: 105, reps: 8 });
   });
 
-  it('adds 2 kg per hand on dumbbells', () => {
-    const last = [{ weightKg: 22, reps: 10 }, { weightKg: 22, reps: 10 }, { weightKg: 22, reps: 10 }];
-    expect(suggestNext(inclinePress, last, weekOne)).toEqual({ weightKg: 24, reps: 6 });
+  it('adds 5 kg per hand on dumbbells, the next pair up at this gym', () => {
+    const last = [{ weightKg: 20, reps: 10 }, { weightKg: 20, reps: 10 }, { weightKg: 20, reps: 10 }];
+    expect(suggestNext(inclinePress, last, weekOne)).toEqual({ weightKg: 25, reps: 6 });
   });
 
   it('keeps the weight and adds a rep to the weakest set when one set fell short', () => {

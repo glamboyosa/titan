@@ -13,7 +13,7 @@ import { Rule } from '@/components/ui/rule';
 import { Stepper } from '@/components/ui/stepper';
 import { Text } from '@/components/ui/text';
 import { deleteSet, insertSet, lastSessionSets, listSetsOn, type SetLog } from '@/data/db';
-import { plannedSets, repStep, suggestNext, weightStep, type LoggedSet } from '@/data/progression';
+import { plannedSets, repStep, suggestNext, weightStepKg, type LoggedSet } from '@/data/progression';
 import { dayPlan, formatDay, isLocalDate } from '@/data/schedule';
 import type { ExerciseTemplate } from '@/data/types';
 import { useTraining } from '@/hooks/use-training';
@@ -148,7 +148,7 @@ const SessionScreen = () => {
         <RestTimer key={rest.setId} totalSec={rest.totalSec} onDone={endRest} />
       ) : (
         <View style={{ gap: space.lg }}>
-          <Stepper label="Weight per hand or stack" value={draft.weightKg} step={weightStep(exercise)} unit="kg" onChange={(weightKg) => setDraft({ ...draft, weightKg })} />
+          <Stepper label="Weight per hand or stack" value={draft.weightKg} step={weightStepKg} fractions unit="kg" onChange={(weightKg) => setDraft({ ...draft, weightKg })} />
           <Stepper label={exercise.measure === 'seconds' ? 'Seconds' : 'Reps'} value={draft.reps} step={repStep(exercise)} unit={unit(exercise)} onChange={(reps) => setDraft({ ...draft, reps })} />
           <Button
             label={doneHere.length >= target ? `Log extra set` : `Log set ${doneHere.length + 1} of ${target}`}

@@ -15,22 +15,22 @@ type Props = {
   unit?: string;
   /** Shows the value formatted, such as a time of day. A formatted value is stepped, never typed. */
   format?: (value: number) => string;
+  /** Keeps typed and stepped fractions, such as 7.5 kg dumbbells. Otherwise values are whole numbers. */
+  fractions?: boolean;
   onChange: (value: number) => void;
 };
 
-// Two decimals is finer than any plate, and stops repeated 2.5 kg steps drifting into 12.499999.
+// Two decimals is finer than any plate, and stops repeated fractional steps drifting into 12.499999.
 const round = (value: number) => Number(value.toFixed(2));
 
 /**
  * Thumb-sized −/+ control for weights and reps. Tapping the number types a value directly,
  * for big jumps such as a first session's starting weight.
  */
-export const Stepper = ({ label, value, step, min = 0, max = Infinity, unit, format, onChange }: Props) => {
+export const Stepper = ({ label, value, step, min = 0, max = Infinity, unit, format, fractions = false, onChange }: Props) => {
   const { colors } = useTheme();
   const [typing, setTyping] = useState<string>();
-  // Whole-number steps (reps, seconds) never take a fraction, even when typed.
-  const clean = (next: number) =>
-    Math.min(max, Math.max(min, Number.isInteger(step) ? Math.round(next) : round(next)));
+  const clean = (next: number) => Math.min(max, Math.max(min, fractions ? round(next) : Math.round(next)));
   const change = (delta: number) => {
     setTyping(undefined);
     onChange(clean(value + delta));

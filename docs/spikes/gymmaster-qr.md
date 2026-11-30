@@ -1,42 +1,78 @@
-# Spike: GymMaster check-in QR
+# Spike: GymMaster door check-in
 
-**Result:** not determined. Titan ships the fallback: scan the gym's QR once from a photo or screenshot, keep the decoded text in SecureStore, and re-render it. The gym test decides whether that works at the door.
+**Result:** partly solved. The gym uses GymMaster's documented kiosk flow: a screen at the door shows a QR, and the member's phone scans it. Titan scans that code itself. It first tries to check in with the member's saved GymMaster login. If GymMaster doesn't accept that, Titan hands the code to the official GymMaster app, which checks the member in. A gym test confirmed the hand-off. GymMaster turned down Titan's own call because it had no API key (see below).
 
-## What the sources say
+## How the door works
 
-- The member portal shows no QR, barcode or card page (issue 1). Its account page shows a member number, but nothing ties that number to the QR.
-- GymMaster's public manual documents QR check-in only in one direction. The door shows a QR on a screen, and the member app scans it with the phone camera. Sources:
+- The screen at the door shows a QR that changes about every 60 seconds.
+- There is no scanner at the door. A phone showing a QR can't get in, so Titan's older "re-render a saved code" page (`src/app/check-in.tsx`, `src/integrations/gymmaster/check-in.ts`) can't open this door.
+- The QR's text is a deep link into the official app:
+
+  ```text
+  gymmaster://checkin/<base64>
+  ```
+
+- The base64 part decodes to a door id and a short token:
+
+  ```text
+  door/1/token/123456
+  ```
+
+  These values are made up. Real ones expire within a minute, but keep them out of the repo anyway.
+- GymMaster's manual says the official app also checks the phone's location before it unlocks the door. Sources:
   - [QR Code Access – Member Check-In](https://www.gymmaster.com/help/help_qrcode_access_member_check_in)
-  - [Enable QR Code Access](https://www.gymmaster.com/user-manual/manual_access_manage_door_qr_enable_access/)
   - [Dynamic QR Code](https://www.gymmaster.com/user-manual/manual_access_manage_door_qr_enable_dynamic/)
-  - [QR Code Hardware](https://www.gymmaster.com/user-manual/manual_access_manage_door_qr_enable_hardware/)
-- In that flow:
-  - the door's code changes every 60 seconds (the help article says "every couple of minutes")
-  - the app checks the phone's location before it unlocks the door
-  - the hardware is a screen and a relay-wired lock, with no scanner at the door
-- The manual never describes a code that the member app shows for a door scanner to read. It doesn't say what any QR encodes.
-
-## How sure
-
-- Low. The user describes scanning in with a QR shown on the phone. If the gym's door has a scanner, it runs a setup the public manual doesn't cover, such as a reception scanner or a third-party reader. Its format is unknown: it could be a static member or card number, or a token that rotates.
-- If the gym actually uses the documented flow (the phone scans the door), re-rendering a code won't help at all. Titan would have to scan the door's code and call the member app's API, and that API isn't mapped.
 
 ## What Titan does
 
-- Today has a "Check in" button that opens a full-screen page.
-- The first time, the page asks for a photo or screenshot of the official app's QR. `expo-camera`'s `scanFromURLAsync` decodes it; this works in Expo Go, and in Expo web through `BarcodeDetector`. The decoded text is saved in SecureStore under `gymmaster.checkin`.
-- After that, the page draws the same text as a QR: black on white in both themes, with error correction M and a four-module quiet zone. It also turns brightness up and keeps the screen awake. It works offline.
-- The image is never kept, only the decoded text. Nothing in the repo holds a real payload.
+Code: `src/components/check-in/door-scanner.tsx` and `src/integrations/gymmaster/index.ts`.
 
-## What the gym test has to confirm
+1. Today → Check in → "Scan the door screen" opens the camera (`expo-camera`'s `CameraView`, QR only).
+2. `parseKioskCode` reads the scanned text. Anything that isn't a `gymmaster://checkin/` link is ignored, and the camera keeps scanning.
+3. `tryKioskCheckIn` signs in to the member portal with the email and password saved in SecureStore (the same login the visit sync uses). Then it posts the door and token:
 
-1. **Direction.** Does the official app show a QR for a scanner at the door, or does it ask you to scan a code on a screen? If it scans the door's code, stop here: this approach can't work.
-2. **What it encodes.** Screenshot the official QR, then pick it in Titan. Is the decoded text a short number (static, which is good) or a long random-looking string (likely a token)? Don't paste the value anywhere public.
-3. **Rotation.** Take two screenshots of the official QR about five minutes apart, or one today and one tomorrow. If they decode to different text, the code rotates and a saved copy will stop working. Look for a countdown or refresh in the official app as well.
-4. **The door accepts Titan's copy.** Scan the door with Titan's re-rendered code, first on the iPhone and then on the Pixel. A redrawn code can differ in version or mask from the original but still carry the same text. A scanner reads only the text, so this should pass if the code is static.
-5. **Both phones in one day.** Check that the door doesn't refuse a second entry, or one from the other phone, after the first.
+   ```text
+   POST https://<subdomain>.gymmasteronline.com/portal/api/v2/member/kiosk/checkin
+   Content-Type: application/x-www-form-urlencoded
 
-## If it rotates
+   doorid=<door>&door=<door>&token=<token>
+   ```
 
-- Find out whether the official app fetches the code from an API or generates it on the device (TOTP-style, from a stored secret). Either needs the member app's traffic, which the web portal doesn't show.
-- Until then, the saved copy only works within the rotation window, so this feature would be dropped.
+   In dev builds, the reply's status and first 600 characters are logged to the Metro console as `[sync gymmaster] kiosk check-in …`.
+4. `kioskAccepted` decides the outcome:
+   - A JSON error saying the member is "already checked in" (or logged or signed in) counts. This covers a member who already checked in at reception or with the official app.
+   - Otherwise it needs a 2xx status and JSON with no `error`.
+5. If the reply is accepted, Titan shows "You're in". It records a GymMaster visit for today and syncs, so the day counts at once.
+6. Otherwise Titan opens the scanned link with `Linking.openURL`. The official app opens and checks the member in. Titan shows "Opened the gym app" with GymMaster's reply underneath.
+
+## What the gym test showed
+
+On the first scan at the door, GymMaster replied:
+
+```text
+200 {"error":"No API Key","result":null}
+```
+
+- The endpoint exists and accepts the request's shape far enough to check for a key.
+- The portal session cookie isn't enough. The member API wants an `api_key`, which the official app ships with. Titan doesn't have one.
+- The hand-off to the official app then checked the member in.
+
+## What's still unknown
+
+- **How to get an API key.** Not checked yet: GymMaster's API docs appear to issue keys to the gym, not to members. Options:
+  - ask the gym for a member API key for personal use
+  - keep handing off to the official app, which works today
+
+  Don't pull a key out of the official app: that's the vendor's credential, not the member's.
+- **Whether the field names are right.** `doorid`, `door` and `token` are a guess. GymMaster checked the key before the fields, so they're untested.
+- **The reply format.** We haven't seen a success or "already checked in" reply yet. If "already" is worded differently, update `kioskAccepted` and its tests in `src/integrations/gymmaster/kiosk.test.ts`.
+- **Does "already checked in" open the door?** Titan counts that reply and doesn't hand off. If the door stays shut, the member taps the door screen's code again with the official app.
+- **Duplicate check-ins on the day.** The scan's visit row (`door-<date>`) and the sync's row (keyed by GymMaster's timestamp) both stay, so day detail can list two check-ins. Attendance counts days, so totals are right.
+- **Location.** The official app checks the phone's location. If the API wants coordinates, Titan would need `expo-location` and would send them with the request.
+
+## Next steps for whoever picks this up
+
+1. If the gym provides an API key: have the member enter it in Settings and keep it in SecureStore, like the GymMaster login. Not an `EXPO_PUBLIC_` variable: those are bundled into the app, where anyone with the build can read them. Read GymMaster's member API docs for the member login call that returns a token, and send `api_key` plus that token with the kiosk check-in.
+2. Scan the door with Titan and read the `kiosk check-in` line in the Metro console. If the error names a missing field, rename the form fields to match.
+3. Once a direct check-in works, consider removing the re-render page and its saved-code storage, since this gym's door can't use it.
+4. Until then, the hand-off is the working path. Nothing needs to change for it.

@@ -1,31 +1,26 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
+import { useSQLiteContext } from 'expo-sqlite';
 import { useRef, useState } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
-import { parseKioskCode, tryKioskCheckIn } from '@/integrations/gymmaster';
+import { upsertEvidence } from '@/data/db';
+import { useSync } from '@/hooks/use-sync';
+import { kioskAccepted, parseKioskCode, tryKioskCheckIn } from '@/integrations/gymmaster';
+import { toLocalDateString } from '@/integrations/types';
 import { space } from '@/theme/tokens';
 
 type Outcome = { kind: 'working' } | { kind: 'in' } | { kind: 'handed-off'; reason: string } | { kind: 'error'; message: string };
-
-/** GymMaster answers JSON; anything with an error, or a non-2xx status, didn't check the member in. */
-const accepted = (status: number, body: string) => {
-  if (status < 200 || status >= 300) return false;
-  try {
-    const json = JSON.parse(body) as { error?: unknown };
-    return !json.error;
-  } catch {
-    return false;
-  }
-};
 
 /**
  * Scans the QR on the gym's door screen. Titan checks in with the member's own saved GymMaster login;
  * if GymMaster won't take that, the same code goes to the official app, which knows what to do with it.
  */
 export const DoorScanner = ({ onClose }: { onClose: () => void }) => {
+  const db = useSQLiteContext();
+  const { sync } = useSync();
   const [permission, requestPermission] = useCameraPermissions();
   const [outcome, setOutcome] = useState<Outcome>();
   // The camera reports the same code many times a second; only the first one is acted on.
@@ -39,13 +34,17 @@ export const DoorScanner = ({ onClose }: { onClose: () => void }) => {
     setOutcome({ kind: 'working' });
     try {
       const reply = await tryKioskCheckIn(door);
-      if (accepted(reply.status, reply.body)) {
+      if (kioskAccepted(reply.status, reply.body)) {
+        // Count today straight away; the sync then pulls GymMaster's own record of the visit.
+        const date = toLocalDateString(new Date());
+        await upsertEvidence(db, { date, source: 'gymmaster', kind: 'visit', runType: null, externalId: `door-${date}`, durationMin: null, distanceKm: null });
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         setOutcome({ kind: 'in' });
+        sync();
         return;
       }
       await Linking.openURL(data);
-      setOutcome({ kind: 'handed-off', reason: `GymMaster replied ${reply.status}: ${reply.body || '(empty)'}` });
+      setOutcome({ kind: 'handed-off', reason: `GymMaster replied ${reply.status}: ${reply.body.slice(0, 600) || '(empty)'}` });
     } catch (caught) {
       setOutcome({ kind: 'error', message: caught instanceof Error ? caught.message : String(caught) });
     }

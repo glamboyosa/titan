@@ -2,8 +2,8 @@ import type { ExerciseTemplate, Phase } from '@/data/types';
 
 export type LoggedSet = { weightKg: number; reps: number };
 
-/** The smallest jump: dumbbells usually go up 2 kg per hand, bars and stacks 2.5 kg. */
-export const weightStep = (exercise: ExerciseTemplate) => (exercise.loading === 'pair' ? 2 : 2.5);
+/** The smallest jump at the user's gym: dumbbells, plates and stacks all go up in 5 kg. */
+export const weightStepKg = 5;
 
 /** Holds progress in 5-second steps, reps one at a time. */
 export const repStep = (exercise: ExerciseTemplate) => (exercise.measure === 'seconds' ? 5 : 1);
@@ -26,7 +26,7 @@ export const suggestNext = (exercise: ExerciseTemplate, last: LoggedSet[], phase
   const atTop = last.filter((set) => set.weightKg === topWeight);
   const hitTop = atTop.length >= exercise.sets && atTop.every((set) => set.reps >= exercise.repMax);
 
-  if (hitTop && topWeight > 0) return { weightKg: topWeight + weightStep(exercise), reps: exercise.repMin };
+  if (hitTop && topWeight > 0) return { weightKg: topWeight + weightStepKg, reps: exercise.repMin };
   const weakest = Math.min(...atTop.map((set) => set.reps));
   return { weightKg: topWeight, reps: Math.min(exercise.repMax, Math.max(exercise.repMin, weakest + repStep(exercise))) };
 };

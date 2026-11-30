@@ -168,7 +168,24 @@ export const tryKioskCheckIn = async ({ door, token }: KioskCode) => {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ doorid: door, door, token }).toString(),
   });
-  const body = (await response.text()).slice(0, 600);
-  logSync('gymmaster', `kiosk check-in ${response.status}: ${body}`);
+  const body = await response.text();
+  logSync('gymmaster', `kiosk check-in ${response.status}: ${body.slice(0, 600)}`);
   return { status: response.status, body };
+};
+
+/**
+ * GymMaster answers JSON; a non-2xx status or an error didn't check the member in. A reply saying
+ * the member is already in (they scanned with the official app first) still means they're at the gym.
+ */
+export const kioskAccepted = (status: number, body: string) => {
+  let json: unknown;
+  try {
+    json = JSON.parse(body);
+  } catch {
+    return false;
+  }
+  if (typeof json !== 'object' || json === null) return false;
+  const { error } = json as { error?: unknown };
+  if (typeof error === 'string' && /already (checked|logged|signed) in/i.test(error)) return true;
+  return status >= 200 && status < 300 && (error === undefined || error === null);
 };
