@@ -109,7 +109,7 @@ export const summarizeSession = ({
   setsPlanned: number;
   catalog: Catalog;
 }): SessionSummary => {
-  const times = completedAt.map((time) => Date.parse(time)).toSorted((a, b) => a - b);
+  const times = completedAt.map((time) => Date.parse(time)).sort((a, b) => a - b);
   return {
     durationMin: times.length >= 2 ? Math.round((times.at(-1)! - times[0]) / 60_000) : null,
     volume: totalVolume(sets, catalog),
@@ -153,7 +153,7 @@ const longestWeekStreak = (blocks: Block[], away: Away[], sessionDates: Set<Loca
       }),
     )
     .filter((week) => week.start.startsWith(year) && week.start <= today && week.planned > 0)
-    .toSorted((a, b) => a.start.localeCompare(b.start));
+    .sort((a, b) => a.start.localeCompare(b.start));
 
   let longest = 0;
   let current = 0;
@@ -208,8 +208,8 @@ export const buildRecap = ({
     const month = Number(set.date.slice(5, 7));
     monthVolume.set(month, (monthVolume.get(month) ?? 0) + setVolume(set, info));
   }
-  const [topGroup] = [...muscleSets].toSorted((a, b) => b[1] - a[1]);
-  const [topMonth] = [...monthVolume].filter(([, volume]) => volume > 0).toSorted((a, b) => b[1] - a[1]);
+  const [topGroup] = [...muscleSets].sort((a, b) => b[1] - a[1]);
+  const [topMonth] = [...monthVolume].filter(([, volume]) => volume > 0).sort((a, b) => b[1] - a[1]);
 
   return {
     volume: totalVolume(yearSets, catalog),
@@ -219,7 +219,7 @@ export const buildRecap = ({
     runMinutes,
     bestLifts: [...bestsByExercise(yearSets, catalog)]
       .map(([exercise, best]) => ({ exercise, ...best }))
-      .toSorted((a, b) => b.e1rm - a.e1rm)
+      .sort((a, b) => b.e1rm - a.e1rm)
       .slice(0, bestLiftCount),
     topMuscle: topGroup ? { group: topGroup[0], sets: topGroup[1] } : null,
     longestStreak: longestWeekStreak(blocks, away, sessionDates, year, today),

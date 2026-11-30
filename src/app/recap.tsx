@@ -91,7 +91,7 @@ const RecapScreen = () => {
       listBlocks(db),
     ]);
     return {
-      years: [...new Set([thisYear, ...found])].toSorted((a, b) => b.localeCompare(a)).slice(0, maxYears),
+      years: [...new Set([thisYear, ...found])].sort((a, b) => b.localeCompare(a)).slice(0, maxYears),
       recap: buildRecap({ year: shownYear, today: training.today, sets, evidence, runs, blocks, away: training.away }),
     };
   }, [db, training, thisYear, shownYear]);

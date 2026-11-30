@@ -72,7 +72,7 @@ export const parseExerciseSets = (json: unknown): ImportedSet[] => {
     throw new Error('Garmin exercise sets response has an unexpected shape');
   }
   return sets.flatMap((set) => {
-    const [guess] = (set.exercises ?? []).toSorted((a, b) => (b.probability ?? 0) - (a.probability ?? 0));
+    const [guess] = [...(set.exercises ?? [])].sort((a, b) => (b.probability ?? 0) - (a.probability ?? 0));
     if (set.setType !== 'ACTIVE' || !guess || !set.startTime) return [];
     if (typeof set.repetitionCount !== 'number' || set.repetitionCount <= 0) return [];
     return [

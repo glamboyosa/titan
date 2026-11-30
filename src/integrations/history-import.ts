@@ -34,8 +34,8 @@ export const importGarminStrength = async (db: SQLiteDatabase) => {
     }
     for (const [date, imported] of byDate) {
       const counts = new Map<string, number>();
-      const numbered = imported
-        .toSorted((a, b) => a.startTime.localeCompare(b.startTime))
+      const numbered = [...imported]
+        .sort((a, b) => a.startTime.localeCompare(b.startTime))
         .map((set) => {
           const setIndex = (counts.get(set.exercise) ?? 0) + 1;
           counts.set(set.exercise, setIndex);
