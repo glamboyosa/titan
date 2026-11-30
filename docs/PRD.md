@@ -253,11 +253,13 @@ Each issue is a branch in a worktree, with the user as human-in-the-loop for rev
    - New block sheet, OpenAI structured output, preview, then accept and activate.
 9. **Ship.**
    - EAS project, bundle IDs and icons (done).
-   - **Android first:** the app ships as a sideloaded APK on the Android phone (`eas build -p android --profile preview`). This is the release path until iOS is unblocked.
-   - **iOS is deferred.** The shared team's Apple ID has no developer-portal access, so EAS can't create certificates.
-     - Circle back once the user's own Apple Developer Program enrollment (Individual) is active.
-     - Then run `eas build -p ios --profile production --auto-submit` with their own team and check App Store Connect.
-   - The app code stays cross-platform and is checked on both platforms throughout, so iOS needs no extra work later.
+   - **Android:** a sideloaded APK on the Android phone (`eas build -p android --profile preview`).
+   - **iOS testing:** use Expo Go on the iPhone (`pnpm exec expo start`, then scan the QR code). Every module Titan uses ships in Expo Go, so nothing blocks testing on iOS.
+     - One exception: OAuth redirects use the `exp://` scheme inside Expo Go, so Strava login is checked there separately.
+   - **iOS distribution is the last step:** TestFlight needs an Apple team whose developer portal can create certificates. Decide at the end:
+     - either pay for the user's own Individual Apple Developer Program enrollment
+     - or wait for the shared team to grant "Access to Certificates, Identifiers & Profiles"
+     - then run `eas build -p ios --profile production --auto-submit`
 10. **Summary, recap and history import.**
     - Volume math, PRs and e1RM (unit tested).
     - Session summary screen and year-end recap screen, shareable as an image.
