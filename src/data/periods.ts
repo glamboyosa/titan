@@ -1,5 +1,5 @@
 import { addDays, blockOn, dayOfMonth, dayPlan, daysBetween, startOfWeek, weekdayOf } from '@/data/schedule';
-import type { Away, Block, LocalDate, LoggedRun, RunType } from '@/data/types';
+import type { Away, Block, DailySteps, LocalDate, LoggedRun, RunType } from '@/data/types';
 import { buildCatalog, setVolume, type Catalog, type SetSource } from '@/data/volume';
 
 export type PeriodKind = 'day' | 'week' | 'month' | 'year';
@@ -86,6 +86,8 @@ export type PeriodRecap = {
   gymVisits: number;
   runs: number;
   runMinutes: Record<RunType | 'untyped', number>;
+  /** Steps over the days Garmin recorded any; `days` is how many, for the daily average. */
+  steps: { total: number; days: number };
   topExercises: { exercise: string; volume: number; sets: number }[];
   /** Volume by day in a week, by week in a month, by month in a year; empty for a day. */
   bars: Bar[];
@@ -177,6 +179,7 @@ export const buildPeriodRecap = ({
   earlierBests,
   evidence,
   runs,
+  steps,
   blocks,
   away,
 }: {
@@ -186,6 +189,7 @@ export const buildPeriodRecap = ({
   earlierBests: EarlierBest[];
   evidence: PeriodEvidence[];
   runs: LoggedRun[];
+  steps: DailySteps[];
   blocks: Block[];
   away: Away[];
 }): PeriodRecap => {
@@ -229,6 +233,7 @@ export const buildPeriodRecap = ({
     gymVisits,
     runs: runs.length,
     runMinutes,
+    steps: { total: steps.reduce((sum, day) => sum + day.steps, 0), days: steps.length },
     topExercises: [...byExercise]
       .map(([exercise, entry]) => ({ exercise, ...entry }))
       .sort((a, b) => b.volume - a.volume || b.sets - a.sets)

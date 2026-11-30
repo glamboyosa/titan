@@ -24,6 +24,7 @@ const recap = (period: Period, overrides: Partial<Parameters<typeof buildPeriodR
     earlierBests: [],
     evidence: [],
     runs: [],
+    steps: [],
     blocks: [titanBuild],
     away: [],
     ...overrides,
@@ -192,5 +193,18 @@ describe('period queries', () => {
     expect(await listTitanBestsBefore(db, '2026-11-23')).toEqual([
       { exercise: 'Leg press', heaviestKg: 100, bestE1rm: 100 * (1 + 10 / 30) },
     ]);
+  });
+});
+
+describe('steps in a period recap', () => {
+  it('totals the steps and counts the days that have any', () => {
+    const week = { kind: 'week' as const, start: '2026-11-23', end: '2026-11-29' };
+    const result = recap(week, {
+      steps: [
+        { date: '2026-11-23', steps: 9120, goal: 8000 },
+        { date: '2026-11-24', steps: 4880, goal: 8000 },
+      ],
+    });
+    expect(result.steps).toEqual({ total: 14000, days: 2 });
   });
 });

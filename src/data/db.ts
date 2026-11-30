@@ -1,14 +1,14 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { titanBuild } from '@/data/titan-build';
-import type { Away, Block, Evidence, EvidenceKind, LocalDate, LoggedRun, RunType } from '@/data/types';
+import type { Away, Block, DailySteps, Evidence, EvidenceKind, LocalDate, LoggedRun, RunType } from '@/data/types';
 import type { EarlierBest, SetTotal } from '@/data/periods';
 import type { RecapEvidence, SetSource, VolumeSet } from '@/data/volume';
 import type { ActivitySource } from '@/integrations/types';
 
 export const databaseName = 'titan.db';
 
-export const schemaVersion = 4;
+export const schemaVersion = 5;
 
 /**
  * Runs once per launch before any screen reads the database (SQLiteProvider `onInit`).
@@ -99,6 +99,16 @@ export const initializeDatabase = async (db: SQLiteDatabase) => {
           error TEXT
         );
         DELETE FROM sync_state;
+      `);
+    }
+    if (row.user_version < 5) {
+      // One row per day from Garmin's daily summary. Steps aren't training evidence, so they sit apart.
+      await db.execAsync(`
+        CREATE TABLE daily_steps (
+          date TEXT PRIMARY KEY NOT NULL,
+          steps INTEGER NOT NULL,
+          goal INTEGER
+        );
       `);
     }
     await db.execAsync(`PRAGMA user_version = ${schemaVersion}`);
@@ -418,3 +428,19 @@ export const recordSyncFailure = (db: SQLiteDatabase, source: ActivitySource, fa
     failedAt,
     error,
   );
+
+/** Stores a day's step count, replacing an earlier count for the same day as the day fills in. */
+export const upsertSteps = (db: SQLiteDatabase, { date, steps, goal }: DailySteps) =>
+  db.runAsync(
+    'INSERT INTO daily_steps (date, steps, goal) VALUES (?, ?, ?) ON CONFLICT (date) DO UPDATE SET steps = excluded.steps, goal = excluded.goal',
+    date,
+    steps,
+    goal,
+  );
+
+export const listStepsBetween = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>
+  db.getAllAsync<DailySteps>('SELECT date, steps, goal FROM daily_steps WHERE date BETWEEN ? AND ? ORDER BY date', from, to);
+
+/** The latest day with a stored step count, or null before the first steps pull. */
+export const latestStepsDate = async (db: SQLiteDatabase) =>
+  (await db.getFirstAsync<{ date: LocalDate | null }>('SELECT MAX(date) AS date FROM daily_steps'))?.date ?? null;

@@ -16,7 +16,7 @@ import { Segmented } from '@/components/ui/segmented';
 import { Stat, StatGrid } from '@/components/ui/stat';
 import { Text } from '@/components/ui/text';
 import { firstRecordedDate } from '@/data/db';
-import { formatKg, formatWeight } from '@/data/format';
+import { formatCount, formatKg, formatWeight } from '@/data/format';
 import { formatMonth, monthNames, periodContaining, shiftPeriod, type Period, type PeriodKind, type PeriodRecap } from '@/data/periods';
 import { formatDay, formatRange, isLocalDate } from '@/data/schedule';
 import type { Away, LocalDate } from '@/data/types';
@@ -218,6 +218,12 @@ const DayCard = ({ loaded, period, today, away }: { loaded: LoadedRecap; period:
           <PrRows prs={recap.prs} />
         </Section>
       )}
+      {recap.steps.days > 0 && (
+        <Section title="Steps">
+          <Row name="Total" value={formatCount(recap.steps.total)} />
+          <Rule />
+        </Section>
+      )}
     </>
   );
 };
@@ -268,6 +274,12 @@ const PeriodCard = ({ loaded, period }: { loaded: LoadedRecap; period: Period })
 
           <Section title="Run minutes" empty={recap.runs === 0 ? 'Runs from Garmin, Strava and the daily tick show here by type.' : undefined}>
             <RunMinutes minutes={recap.runMinutes} />
+          </Section>
+
+          <Section title="Steps" empty={recap.steps.days === 0 ? 'Daily steps from Garmin show here.' : undefined}>
+            <Row name="Daily average" detail={`${recap.steps.days} ${recap.steps.days === 1 ? 'day' : 'days'} recorded`} value={formatCount(recap.steps.total / recap.steps.days)} />
+            <Row name="Total" value={formatCount(recap.steps.total)} />
+            <Rule />
           </Section>
         </>
       )}

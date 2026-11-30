@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { getSyncedOn, getSyncRun, initializeDatabase, listRuns, setRunType, setSyncedOn, tickRun } from '@/data/db';
+import { getSyncedOn, getSyncRun, initializeDatabase, listRuns, listStepsBetween, setRunType, setSyncedOn, tickRun } from '@/data/db';
 import * as garmin from '@/integrations/garmin';
 import * as gymmaster from '@/integrations/gymmaster';
 import * as strava from '@/integrations/strava';
@@ -9,7 +9,7 @@ import { historyStart, syncActivities, toEvidence } from '@/integrations/sync';
 import { openTestDatabase, type NodeDatabase } from '@/integrations/test-utils';
 import type { ExternalActivity } from '@/integrations/types';
 
-jest.mock('@/integrations/garmin', () => ({ isGarminConnected: jest.fn(), fetchSince: jest.fn() }));
+jest.mock('@/integrations/garmin', () => ({ isGarminConnected: jest.fn(), fetchSince: jest.fn(), fetchSteps: jest.fn() }));
 jest.mock('@/integrations/strava', () => ({ isStravaConnected: jest.fn(), fetchSince: jest.fn() }));
 jest.mock('@/integrations/gymmaster', () => ({ isGymMasterConnected: jest.fn(), fetchSince: jest.fn() }));
 jest.mock('@/integrations/sync-log', () => ({ logSync: jest.fn() }));
@@ -29,6 +29,7 @@ const connect = ({ garminOn = false, stravaOn = false, gymmasterOn = false }) =>
   jest.mocked(garmin.isGarminConnected).mockResolvedValue(garminOn);
   jest.mocked(strava.isStravaConnected).mockResolvedValue(stravaOn);
   jest.mocked(gymmaster.isGymMasterConnected).mockResolvedValue(gymmasterOn);
+  jest.mocked(garmin.fetchSteps).mockResolvedValue([]);
 };
 
 describe('toEvidence', () => {
@@ -160,6 +161,57 @@ describe('syncActivities', () => {
     ]);
   });
 
+  it('pulls a year of Garmin steps first, then from the day before the latest stored count', async () => {
+    connect({ garminOn: true });
+    jest.mocked(garmin.fetchSince).mockResolvedValue([]);
+    jest.mocked(garmin.fetchSteps).mockResolvedValue([
+      { date: '2026-11-29', steps: 9120, goal: 8000 },
+      { date: '2026-11-30', steps: 1200, goal: 8000 },
+    ]);
+    await syncActivities(db, now);
+    expect(jest.mocked(garmin.fetchSteps).mock.calls[0][0]).toEqual(new Date(2025, 10, 30));
+
+    // Later in the day the count has grown; the row is replaced, not added.
+    jest.mocked(garmin.fetchSteps).mockResolvedValue([{ date: '2026-11-30', steps: 6400, goal: 8000 }]);
+    await syncActivities(db, new Date(2026, 10, 30, 18, 0));
+    expect(jest.mocked(garmin.fetchSteps).mock.calls[1][0]).toEqual(new Date(2026, 10, 29));
+    expect(await listStepsBetween(db, '2026-11-29', '2026-11-30')).toEqual([
+      { date: '2026-11-29', steps: 9120, goal: 8000 },
+      { date: '2026-11-30', steps: 6400, goal: 8000 },
+    ]);
+  });
+
+  it('refetches the days missed while steps failed', async () => {
+    connect({ garminOn: true });
+    jest.mocked(garmin.fetchSince).mockResolvedValue([]);
+    jest.mocked(garmin.fetchSteps).mockResolvedValue([{ date: '2026-11-10', steps: 7000, goal: 8000 }]);
+    await syncActivities(db, new Date(2026, 10, 10, 9, 0));
+    jest.mocked(garmin.fetchSteps).mockRejectedValue(new Error('Garmin steps request failed with 503'));
+    await syncActivities(db, new Date(2026, 10, 20, 9, 0));
+
+    jest.mocked(garmin.fetchSteps).mockResolvedValue([]);
+    await syncActivities(db, now);
+    expect(jest.mocked(garmin.fetchSteps).mock.calls[2][0]).toEqual(new Date(2026, 10, 9));
+  });
+
+  it('keeps Garmin’s activities when its steps fail', async () => {
+    connect({ garminOn: true });
+    jest.mocked(garmin.fetchSince).mockResolvedValue([{ ...run('g1', '2026-11-30T07:00:00', 40, 7), source: 'garmin' }]);
+    jest.mocked(garmin.fetchSteps).mockRejectedValue(new Error('Garmin steps request failed with 403'));
+
+    expect(await syncActivities(db, now)).toEqual({ failed: [] });
+    expect(await listRuns(db, '2026-11-30', '2026-11-30')).toEqual([{ date: '2026-11-30', runType: 'long', durationMin: 40 }]);
+    expect(await listStepsBetween(db, '2026-11-30', '2026-11-30')).toEqual([]);
+  });
+
+  it('backfills a year of steps when Garmin synced activities before steps existed', async () => {
+    connect({ garminOn: true });
+    await setSyncedOn(db, 'garmin', '2026-11-29');
+    jest.mocked(garmin.fetchSince).mockResolvedValue([]);
+    await syncActivities(db, now);
+    expect(jest.mocked(garmin.fetchSteps).mock.calls[0][0]).toEqual(new Date(2025, 10, 30));
+  });
+
   it('keeps syncing other sources when one fails, and keeps the failed one’s sync date', async () => {
     connect({ stravaOn: true, gymmasterOn: true });
     jest.mocked(strava.fetchSince).mockRejectedValue(new Error('Strava activities request failed with 500'));
@@ -264,7 +316,7 @@ describe('initializeDatabase', () => {
 
     await initializeDatabase(db);
 
-    expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
+    expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
     expect(sqlite.prepare('SELECT run_type, type_picked FROM evidence').all()).toEqual([
       { run_type: 'easy', type_picked: 0 },
     ]);
@@ -275,7 +327,7 @@ describe('initializeDatabase', () => {
     const { db } = openTestDatabase();
     await initializeDatabase(db);
     await setSyncedOn(db, 'gymmaster', '2026-11-29');
-    await db.execAsync('DROP TABLE sync_runs; PRAGMA user_version = 3;');
+    await db.execAsync('DROP TABLE sync_runs; DROP TABLE daily_steps; PRAGMA user_version = 3;');
 
     await initializeDatabase(db);
 

@@ -35,6 +35,12 @@ describe('backup', () => {
     expect(() => parseBackup(JSON.stringify({ app: 'titan', schemaVersion: schemaVersion + 1, tables: {} }))).toThrow(
       'database version',
     );
+    expect(() => parseBackup(JSON.stringify({ app: 'titan', schemaVersion: 3, tables: {} }))).toThrow('database version');
+  });
+
+  it('reads an export from version 4, whose tables are unchanged', () => {
+    const tables = { blocks: [], away: [], set_logs: [], evidence: [] };
+    expect(parseBackup(JSON.stringify({ app: 'titan', schemaVersion: 4, exportedAt: '2026-11-30T00:00:00Z', tables })).tables).toEqual(tables);
   });
 
   it('refuses a column that the table does not have, so file text never becomes SQL', async () => {

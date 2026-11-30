@@ -11,6 +11,7 @@ import {
   listRuns,
   listSetTotalsBetween,
   listSetsBetween,
+  listStepsBetween,
   listTitanBestsBefore,
   type DaySet,
 } from '@/data/db';
@@ -37,20 +38,21 @@ const load = async (db: ReturnType<typeof useSQLiteContext>, period: Period, tod
   const { start, end } = period;
   const comparedDay = period.kind === 'day' ? await lastTrainedBefore(db, start) : null;
   const previous = period.kind === 'day' ? null : shiftPeriod(period, -1);
-  const [blocks, totals, previousTotals, earlierBests, evidence, runs, day, yearSets] = await Promise.all([
+  const [blocks, totals, previousTotals, earlierBests, evidence, runs, steps, day, yearSets] = await Promise.all([
     listBlocks(db),
     listSetTotalsBetween(db, start, end),
     previous ? listSetTotalsBetween(db, previous.start, previous.end) : comparedDay ? listSetTotalsBetween(db, comparedDay, comparedDay) : [],
     listTitanBestsBefore(db, start),
     listEvidenceBetween(db, start, end),
     listRuns(db, start, end),
+    listStepsBetween(db, start, end),
     period.kind === 'day' ? Promise.all([listDaySets(db, start), listDayEvidence(db, start)]) : null,
     period.kind === 'year' ? listSetsBetween(db, start, end) : null,
   ]);
   return {
     key: periodKey(period),
     blocks,
-    recap: buildPeriodRecap({ period, totals, previousTotals, earlierBests, evidence, runs, blocks, away }),
+    recap: buildPeriodRecap({ period, totals, previousTotals, earlierBests, evidence, runs, steps, blocks, away }),
     comparedDay,
     day: day ? { sets: day[0], evidence: day[1] } : null,
     year: yearSets

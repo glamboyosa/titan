@@ -70,3 +70,6 @@ export type Evidence = {
 
 /** One day's run for this week's card: sources that report the same day merge into one. */
 export type LoggedRun = { date: LocalDate; runType: RunType | null; durationMin: number | null };
+
+/** A day's step total from Garmin's daily summary, with the goal Garmin set for that day. */
+export type DailySteps = { date: LocalDate; steps: number; goal: number | null };

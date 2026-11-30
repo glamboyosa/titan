@@ -1,3 +1,5 @@
+import type { DailySteps } from '@/data/types';
+import { addDays } from '@/data/schedule';
 import { connectionStore, SignInExpiredError } from '@/integrations/connection';
 import { logSync } from '@/integrations/sync-log';
 import { toLocalDateString, type ActivityKind, type ExternalActivity } from '@/integrations/types';
@@ -209,4 +211,37 @@ export const fetchExerciseSets = async (activityId: string): Promise<unknown> =>
   const response = await garminGet(`/activity-service/activity/${activityId}/exerciseSets`);
   if (!response.ok) throw new Error(`Garmin exercise sets request failed with ${response.status}`);
   return response.json();
+};
+
+type GarminDaySteps = { calendarDate: string; totalSteps: number | null; stepGoal?: number | null };
+
+const isGarminDaySteps = (value: unknown): value is GarminDaySteps => {
+  const day = value as GarminDaySteps;
+  return typeof day?.calendarDate === 'string' && (day.totalSteps === null || typeof day.totalSteps === 'number');
+};
+
+// Garmin's daily steps endpoint answers at most 28 days per request.
+const stepsPageDays = 28;
+
+/**
+ * Daily step totals from the local date of `since` through today, from Garmin Connect's daily
+ * summary (the path garth's DailySteps reads). Days the watch recorded nothing are left out.
+ */
+export const fetchSteps = async (since: Date): Promise<DailySteps[]> => {
+  const today = toLocalDateString(new Date());
+  const days: DailySteps[] = [];
+  for (let start = toLocalDateString(since); start <= today; start = addDays(start, stepsPageDays)) {
+    const lastDay = addDays(start, stepsPageDays - 1);
+    const end = lastDay < today ? lastDay : today;
+    const response = await garminGet(`/usersummary-service/stats/steps/daily/${start}/${end}`);
+    if (!response.ok) throw new Error(`Garmin steps request failed with ${response.status}`);
+    const json: unknown = await response.json();
+    if (!Array.isArray(json) || !json.every(isGarminDaySteps)) throw new Error('Garmin steps response has an unexpected shape');
+    for (const day of json) {
+      if (day.totalSteps === null) continue;
+      days.push({ date: day.calendarDate, steps: day.totalSteps, goal: day.stepGoal ?? null });
+    }
+  }
+  logSync('garmin', `fetched ${days.length} days of steps`);
+  return days;
 };

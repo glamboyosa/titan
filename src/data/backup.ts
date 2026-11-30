@@ -29,13 +29,17 @@ const isCell = (value: unknown) => value === null || typeof value === 'string' |
 const isRow = (value: unknown): value is Row =>
   typeof value === 'object' && value !== null && !Array.isArray(value) && Object.values(value).every(isCell);
 
-/** Parses an exported file once, at the boundary. Rejects files from another app or schema version. */
+// The exported tables have kept their columns since database version 4.
+const oldestReadableVersion = 4;
+
+/** Parses an exported file once, at the boundary. Rejects files from another app or an unreadable version. */
 export const parseBackup = (text: string): Backup => {
   const json: unknown = JSON.parse(text);
   if (typeof json !== 'object' || json === null) throw new Error('Not a Titan export');
   const candidate = json as Partial<Backup>;
   if (candidate.app !== 'titan') throw new Error('Not a Titan export');
-  if (candidate.schemaVersion !== schemaVersion) {
+  const version = candidate.schemaVersion;
+  if (typeof version !== 'number' || version < oldestReadableVersion || version > schemaVersion) {
     throw new Error(`Export is from database version ${candidate.schemaVersion}; this app uses ${schemaVersion}`);
   }
   const data = candidate.tables;

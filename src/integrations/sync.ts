@@ -1,9 +1,18 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { getSyncedOn, listRecentShortRuns, recordSyncFailure, recordSyncSuccess, setSyncedOn, upsertEvidence } from '@/data/db';
+import {
+  getSyncedOn,
+  latestStepsDate,
+  listRecentShortRuns,
+  recordSyncFailure,
+  recordSyncSuccess,
+  setSyncedOn,
+  upsertEvidence,
+  upsertSteps,
+} from '@/data/db';
 import { classifyRun, longRunMinutes, paceOf } from '@/data/runs';
 import { addDays, startOfWeek } from '@/data/schedule';
-import type { Evidence, EvidenceKind, LocalDate } from '@/data/types';
+import type { DailySteps, Evidence, EvidenceKind, LocalDate } from '@/data/types';
 import * as garmin from '@/integrations/garmin';
 import * as gymmaster from '@/integrations/gymmaster';
 import * as strava from '@/integrations/strava';
@@ -24,6 +33,8 @@ const clients: Record<
  * hold, so past visits and activities count toward the recap and run pace history.
  */
 export const historyStart = new Date(2015, 0, 1);
+// Steps come a month per request, so their first pull reaches back a year rather than to 2015.
+const stepsHistoryDays = 365;
 const paceHistorySize = 20;
 
 // Walks, rides and other activities are not training evidence.
@@ -54,6 +65,24 @@ const localMidnight = (date: LocalDate) => {
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
+ * Garmin's daily steps, from the day before the latest stored count (it may have grown since), so
+ * days missed while steps failed are fetched once they work again. The first pull, and any after a
+ * gap longer than that, reach back a year. Steps aren't training evidence, so a failure here is
+ * logged and the activities pulled alongside still count.
+ */
+const pullSteps = async (db: SQLiteDatabase, today: LocalDate): Promise<DailySteps[]> => {
+  const yearAgo = addDays(today, -stepsHistoryDays);
+  const latest = await latestStepsDate(db);
+  const from = latest && addDays(latest, -1) > yearAgo ? addDays(latest, -1) : yearAgo;
+  try {
+    return await garmin.fetchSteps(localMidnight(from));
+  } catch (error) {
+    logSync('garmin', `steps failed: ${errorMessage(error)}`);
+    return [];
+  }
+};
+
+/**
  * Pulls new activities from every connected source into `evidence`. A source's first sync pulls
  * its whole history. Later ones filter by start time, not upload time, so each restarts at the
  * start of this week, or a day before its last sync if that is earlier: a run the watch uploads
@@ -79,7 +108,8 @@ export const syncActivities = async (db: SQLiteDatabase, now = new Date()) => {
         logSync(source, `start, since ${toLocalDateString(since)}`);
         const activities = await client.fetchSince(since);
         logSync(source, `fetched ${activities.length} activities`);
-        return { source, activities };
+        const steps = source === 'garmin' ? await pullSteps(db, today) : [];
+        return { source, activities, steps };
       } catch (error) {
         logSync(source, `failed: ${errorMessage(error)}`);
         await recordSyncFailure(db, source, now.toISOString(), errorMessage(error));
@@ -110,7 +140,8 @@ export const syncActivities = async (db: SQLiteDatabase, now = new Date()) => {
   const recentPaces = [...history.values()];
 
   await db.withTransactionAsync(async () => {
-    for (const { source, activities: pulledActivities } of pulled) {
+    for (const { source, activities: pulledActivities, steps } of pulled) {
+      for (const day of steps) await upsertSteps(db, day);
       let imported = 0;
       for (const activity of pulledActivities) {
         const evidence = toEvidence(activity, recentPaces);

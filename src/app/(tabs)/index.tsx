@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, View } from 'react-native';
 
 import { Screen } from '@/components/screen';
 import { DayCard } from '@/components/today/day-card';
@@ -10,10 +10,11 @@ import { WeekStrip } from '@/components/today/week-strip';
 import { Button } from '@/components/ui/button';
 import { Rule } from '@/components/ui/rule';
 import { Text } from '@/components/ui/text';
-import { listRuns, setRunType, tickRun } from '@/data/db';
+import { listRuns, listStepsBetween, setRunType, tickRun } from '@/data/db';
+import { formatCount } from '@/data/format';
 import { runsLeft } from '@/data/runs';
 import { addDays, dayPlan, formatDay, startOfWeek } from '@/data/schedule';
-import type { LocalDate, LoggedRun, RunType } from '@/data/types';
+import type { DailySteps, LocalDate, LoggedRun, RunType } from '@/data/types';
 import { useProof } from '@/hooks/use-proof';
 import { onSynced, useSync } from '@/hooks/use-sync';
 import { useTraining } from '@/hooks/use-training';
@@ -26,6 +27,7 @@ const TodayScreen = () => {
   const { training } = useTraining();
   const [selected, setSelected] = useState<LocalDate>();
   const [runs, setRuns] = useState<LoggedRun[]>();
+  const [steps, setSteps] = useState<DailySteps | null>(null);
   const { sync, failed: syncFailed } = useSync();
 
   const block = training?.block;
@@ -46,8 +48,19 @@ const TodayScreen = () => {
     listRuns(db, thisWeek, addDays(thisWeek, 6)).then(setRuns);
   }, [db, thisWeek]);
 
-  // Runs reload after any sync, whichever screen started it; the week's marks do the same in useProof.
+  // Steps follow the selected day, like the day card.
+  const loadSteps = useCallback(
+    () => (day ? listStepsBetween(db, day, day).then((rows) => setSteps(rows[0] ?? null)) : Promise.resolve()),
+    [db, day],
+  );
+
+  useEffect(() => {
+    loadSteps();
+  }, [loadSteps]);
+
+  // Runs and steps reload after any sync, whichever screen started it; the week's marks do the same in useProof.
   useEffect(() => onSynced(() => loadRuns()), [loadRuns]);
+  useEffect(() => onSynced(() => loadSteps()), [loadSteps]);
 
   /** Pull-to-sync: reports whether every connected source synced. */
   const refresh = useCallback(() => sync().then((failed) => failed.length === 0), [sync]);
@@ -98,6 +111,18 @@ const TodayScreen = () => {
         onSeeDay={day <= today ? () => router.push({ pathname: '/recap', params: { period: 'day', date: day } }) : undefined}
       />
 
+      {steps && (
+        <View
+          accessible
+          accessibilityLabel={`${formatCount(steps.steps)}${steps.goal ? ` of ${formatCount(steps.goal)}` : ''} steps${day === today ? ' today' : ''}`}
+          style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' }}>
+          <Text variant="label">Steps{day === today ? ' today' : ''}</Text>
+          <Text variant="bodyStrong" numeric>
+            {formatCount(steps.steps)}
+            {steps.goal ? <Text tone="muted" numeric>{` / ${formatCount(steps.goal)}`}</Text> : null}
+          </Text>
+        </View>
+      )}
       <Rule weight="heavy" />
       {runs && (
         <RunsCard
