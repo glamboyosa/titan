@@ -28,6 +28,34 @@ const request = (token: string, path: string, init: { method: string; body?: str
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
   });
 
+type Cell = string | number | null;
+type PackedBackup = Omit<Backup, 'tables'> & { tables: Record<string, { columns: string[]; rows: Cell[][] }> };
+
+/**
+ * The shared copy lists each table's columns once and its rows as plain arrays, which roughly
+ * halves years of synced activities. Row ids are left out: they differ between phones and the
+ * merge never uses them, except a block's, which is its name.
+ */
+const pack = (backup: Backup): PackedBackup => ({
+  ...backup,
+  tables: Object.fromEntries(
+    Object.entries(backup.tables).map(([table, rows]) => {
+      const columns = Object.keys(rows[0] ?? {}).filter((name) => name !== 'id' || table === 'blocks');
+      return [table, { columns, rows: rows.map((row) => columns.map((name) => row[name] ?? null)) }];
+    }),
+  ),
+});
+
+const unpack = (shared: PackedBackup): unknown => ({
+  ...shared,
+  tables: Object.fromEntries(
+    Object.entries(shared.tables).map(([table, { columns, rows }]) => [
+      table,
+      rows.map((row) => Object.fromEntries(columns.map((name, index) => [name, row[index]]))),
+    ]),
+  ),
+});
+
 /** The history as comparable text, with rows sorted. See `rowText`. */
 const historyText = (backup: Backup) =>
   JSON.stringify(
@@ -52,9 +80,10 @@ const shareHistory = async (db: SQLiteDatabase, token: string) => {
   for (let attempt = 1; ; attempt += 1) {
     const response = await request(token, '/api/titan/sync');
     if (!response.ok) throw new Error(`Site sync read failed with ${response.status}`);
-    const shared = (await response.json()) as { revision: number; backup: unknown };
+    // GBS checked the packed shape on the way in; parseBackup checks every row once unpacked.
+    const shared = (await response.json()) as { revision: number; backup: PackedBackup | null };
     let local = await exportBackup(db);
-    const remote = shared.backup ? parseBackup(JSON.stringify(shared.backup)) : null;
+    const remote = shared.backup ? parseBackup(JSON.stringify(unpack(shared.backup))) : null;
     if (remote && historyText(remote) !== historyText(local)) {
       await mergeBackup(db, remote, base);
       const merged = await exportBackup(db);
@@ -64,7 +93,7 @@ const shareHistory = async (db: SQLiteDatabase, token: string) => {
     if (!remote || historyText(remote) !== historyText(local)) {
       const upload = await request(token, '/api/titan/sync', {
         method: 'PUT',
-        body: JSON.stringify({ baseRevision: shared.revision, backup: local }),
+        body: JSON.stringify({ baseRevision: shared.revision, backup: pack(local) }),
       });
       logSync('site', `history upload ${upload.status}, attempt ${attempt}`);
       if (upload.status === 409 && attempt < maxAttempts) continue;

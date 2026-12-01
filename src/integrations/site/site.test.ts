@@ -22,6 +22,17 @@ const phone = async () => {
 };
 
 const bodyOf = (call: unknown[]) => JSON.parse((call[1] as { body: string }).body);
+
+/** The shared copy's shape: each table's columns once, rows as arrays. */
+const packed = (backup: Awaited<ReturnType<typeof exportBackup>>) => ({
+  ...backup,
+  tables: Object.fromEntries(
+    Object.entries(backup.tables).map(([table, rows]) => {
+      const columns = Object.keys(rows[0] ?? {}).filter((name) => name !== 'id' || table === 'blocks');
+      return [table, { columns, rows: rows.map((row) => columns.map((name) => row[name] ?? null)) }];
+    }),
+  ),
+});
 const puts = (fetchMock: ReturnType<typeof mockFetch>, path: string) =>
   fetchMock.mock.calls.filter(([url, init]) => url.endsWith(path) && init?.method === 'PUT');
 
@@ -71,7 +82,7 @@ describe('syncWithSite', () => {
     fetchMock
       .mockResolvedValueOnce(fakeResponse({ revision: 0, backup: null }))
       .mockResolvedValueOnce(fakeResponse({ status: 'stale' }, { status: 409 }))
-      .mockResolvedValueOnce(fakeResponse({ revision: 1, backup: otherBackup }))
+      .mockResolvedValueOnce(fakeResponse({ revision: 1, backup: packed(otherBackup) }))
       .mockResolvedValue(fakeResponse({ status: 'saved', revision: 2 }));
 
     // Merging the other phone's row is a change here, even though this phone then uploads it back.
@@ -81,7 +92,10 @@ describe('syncWithSite', () => {
     expect(await listSetsOn(db, '2026-11-29')).toMatchObject([{ exercise: 'Row' }]);
     const uploads = puts(fetchMock, '/api/titan/sync');
     expect(uploads.map((call) => bodyOf(call).baseRevision)).toEqual([0, 1]);
-    expect(bodyOf(uploads[1]).backup.tables.set_logs).toHaveLength(2);
+    const sets = bodyOf(uploads[1]).backup.tables.set_logs;
+    expect(sets.rows).toHaveLength(2);
+    // Row ids differ between phones, so the shared copy leaves them out.
+    expect(sets.columns).not.toContain('id');
   });
 
   it('keeps a failed summary pending and sends it again on the next sync', async () => {
