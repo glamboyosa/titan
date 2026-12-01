@@ -9,12 +9,18 @@ const kindOrder: Evidence['kind'][] = ['strength', 'run', 'walk', 'visit'];
 
 export type Activity = { kind: Evidence['kind']; label: string; value: string; unit?: string };
 
-/** One tile per kind of activity, with its minutes and distance added up. */
+/**
+ * One tile per kind of activity, with its minutes and distance added up. Walks logged by hand are
+ * added to the synced source's walks, since no watch recorded them.
+ */
 export const summarizeActivities = (evidence: Omit<Evidence, 'date'>[]): Activity[] =>
   kindOrder.flatMap<Activity>((kind) => {
-    const source = sourceOrder.find((candidate) => evidence.some((row) => row.kind === kind && row.source === candidate));
-    if (!source) return [];
-    const rows = evidence.filter((row) => row.kind === kind && row.source === source);
+    const handLogged = kind === 'walk' ? evidence.filter((row) => row.kind === kind && row.source === 'manual') : [];
+    const source = sourceOrder.find(
+      (candidate) => !(kind === 'walk' && candidate === 'manual') && evidence.some((row) => row.kind === kind && row.source === candidate),
+    );
+    const rows = [...evidence.filter((row) => row.kind === kind && row.source === source), ...handLogged];
+    if (rows.length === 0) return [];
     const runType = kind === 'run' && rows.length === 1 ? rows[0].runType : null;
     // Strava can split one gym session into several entries, so only runs are counted.
     const label = kind === 'run' && rows.length > 1 ? `${rows.length} runs` : runType ? `${runType} run` : kindNames[kind];

@@ -2,13 +2,13 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { Decoder, Stream } from '@garmin/fitsdk';
 
-import { initializeDatabase, insertSet, upsertEvidence } from '@/data/db';
-import { uploadActivityFile } from '@/integrations/garmin';
-import { sendSessionsToGarmin } from '@/integrations/garmin/send';
+import { initializeDatabase, insertSet, listStepsBetween, listWalksBetween, logWalk, upsertEvidence, upsertSteps } from '@/data/db';
+import { fetchWeightKg, uploadActivityFile } from '@/integrations/garmin';
+import { sendSessionsToGarmin, sendWalksToGarmin } from '@/integrations/garmin/send';
 import { openTestDatabase } from '@/integrations/test-utils';
 import { toLocalDateString } from '@/integrations/types';
 
-jest.mock('@/integrations/garmin', () => ({ uploadActivityFile: jest.fn() }));
+jest.mock('@/integrations/garmin', () => ({ uploadActivityFile: jest.fn(), fetchWeightKg: jest.fn() }));
 jest.mock('@/integrations/sync-log', () => ({ logSync: jest.fn() }));
 
 const logSet = (db: SQLiteDatabase, date: string, exercise: string) =>
@@ -98,5 +98,85 @@ describe('sendSessionsToGarmin', () => {
     await logSet(db, '2026-12-03', 'Side plank');
     await sendSessionsToGarmin(db, later);
     expect(uploadedSets(0)[0].repetitions).toBeUndefined();
+  });
+});
+
+const uploadedWalk = () => {
+  const bytes = jest.mocked(uploadActivityFile).mock.calls[0][0];
+  const { messages } = new Decoder(Stream.fromByteArray(bytes)).read();
+  return (messages as unknown as { sessionMesgs: Record<string, unknown>[] }).sessionMesgs[0];
+};
+
+describe('sendWalksToGarmin', () => {
+  let db: SQLiteDatabase;
+  const walk = { date: '2026-12-01', startedAt: '2026-12-01T14:49:00.000Z', minutes: 60, km: 4.828, steps: 6000 };
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+    ({ db } = openTestDatabase());
+    await initializeDatabase(db);
+  });
+
+  it('sends a logged walk with its steps and calories from the Garmin weight, once', async () => {
+    jest.mocked(fetchWeightKg).mockResolvedValue(119);
+    await logWalk(db, walk);
+    expect(await sendWalksToGarmin(db)).toBe(1);
+    expect(uploadedWalk()).toMatchObject({ sport: 'walking', totalDistance: 4828, totalCycles: 3000, totalStrides: 3000, totalCalories: 417, totalTimerTime: 3600 });
+    expect(await sendWalksToGarmin(db)).toBe(0);
+    expect(uploadActivityFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a walk unsent when its upload fails, and sends it next time', async () => {
+    jest.mocked(fetchWeightKg).mockResolvedValue(119);
+    jest.mocked(uploadActivityFile).mockRejectedValueOnce(new Error('Garmin upload failed with 500'));
+    await logWalk(db, walk);
+    await expect(sendWalksToGarmin(db)).rejects.toThrow('500');
+    expect(await sendWalksToGarmin(db)).toBe(1);
+    expect(await sendWalksToGarmin(db)).toBe(0);
+  });
+
+  it('uploads a walk once when two sends overlap', async () => {
+    jest.mocked(fetchWeightKg).mockResolvedValue(119);
+    await logWalk(db, walk);
+    const counts = await Promise.all([sendWalksToGarmin(db), sendWalksToGarmin(db)]);
+    expect(counts).toEqual([1, 0]);
+    expect(uploadActivityFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts a logged walk once, on top of the watch’s walks, before and after its copies come back', async () => {
+    const synced = { date: '2026-12-01', kind: 'walk' as const, runType: null, durationMin: 30, distanceKm: 2.5 };
+    const both = [{ date: '2026-12-01', walks: 2, minutes: 90, km: 2.5 + 4.828 }];
+    await upsertEvidence(db, { ...synced, source: 'strava', externalId: 's1' });
+    await upsertEvidence(db, { ...synced, source: 'garmin', externalId: 'g1' });
+    await logWalk(db, walk);
+    expect(await listWalksBetween(db, '2026-12-01', '2026-12-01')).toEqual(both);
+
+    // Sent, but Garmin's copy hasn't come back yet.
+    jest.mocked(fetchWeightKg).mockResolvedValue(119);
+    await sendWalksToGarmin(db);
+    expect(await listWalksBetween(db, '2026-12-01', '2026-12-01')).toEqual(both);
+
+    // Garmin's copy, and Strava's from Garmin forwarding it.
+    const copy = { ...synced, durationMin: 60, distanceKm: 4.83 };
+    await upsertEvidence(db, { ...copy, source: 'garmin', externalId: 'g2' });
+    await upsertEvidence(db, { ...copy, source: 'strava', externalId: 's2' });
+    expect(await listWalksBetween(db, '2026-12-01', '2026-12-01')).toEqual(both);
+  });
+
+  it('sends no calories when the Garmin profile has no weight', async () => {
+    jest.mocked(fetchWeightKg).mockResolvedValue(null);
+    await logWalk(db, walk);
+    await sendWalksToGarmin(db);
+    expect(uploadedWalk().totalCalories).toBeUndefined();
+  });
+
+  it('adds a logged walk’s steps to Garmin’s count for the day', async () => {
+    await upsertSteps(db, { date: '2026-12-01', steps: 4000, goal: 8000 });
+    await logWalk(db, walk);
+    await logWalk(db, { ...walk, date: '2026-12-02', startedAt: '2026-12-02T10:00:00.000Z', steps: 2000 });
+    expect(await listStepsBetween(db, '2026-12-01', '2026-12-02')).toEqual([
+      { date: '2026-12-01', steps: 10000, goal: 8000 },
+      { date: '2026-12-02', steps: 2000, goal: null },
+    ]);
   });
 });

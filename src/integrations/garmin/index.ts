@@ -213,6 +213,18 @@ export const uploadActivityFile = async (bytes: Uint8Array, fileName: string) =>
   }
 };
 
+/**
+ * Body weight from the Garmin profile, in kg, or null when the profile has none. Garmin keeps it
+ * in grams (python-garminconnect's get_userprofile_settings reads the same path).
+ */
+export const fetchWeightKg = async (): Promise<number | null> => {
+  const response = await garminGet('/userprofile-service/userprofile/user-settings');
+  if (!response.ok) throw new Error(`Garmin profile request failed with ${response.status}`);
+  const json = (await response.json()) as { userData?: { weight?: unknown } };
+  const grams = json.userData?.weight;
+  return typeof grams === 'number' && grams > 0 ? grams / 1000 : null;
+};
+
 /** Pulls every activity from the local date of `since` onward. Garmin filters by whole days. */
 export const fetchSince = async (since: Date): Promise<ExternalActivity[]> => {
   const startDate = toLocalDateString(since);

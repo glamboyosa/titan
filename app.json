@@ -64,6 +64,12 @@
       "config": {
         "usesNonExemptEncryption": false
       }
+    },
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/23fbd095-5fd0-4ecd-9239-ad6e185a784c"
     }
   }
 }

@@ -9,6 +9,7 @@ import { NotificationSettingsSection } from '@/components/notification-settings'
 import { Screen } from '@/components/screen';
 import { DataSection } from '@/components/settings/data-section';
 import { SiteSection } from '@/components/settings/site-section';
+import { WalkingSection } from '@/components/settings/walking-section';
 import { Button } from '@/components/ui/button';
 import { Rule } from '@/components/ui/rule';
 import { Text } from '@/components/ui/text';
@@ -16,7 +17,8 @@ import { getSyncRun, type SyncRun } from '@/data/db';
 import { formatDay } from '@/data/schedule';
 import type { ConnectionStatus } from '@/integrations/connection';
 import { connectGarmin, disconnectGarmin, findGarminTicket, garminSignInUrl, garminStatus } from '@/integrations/garmin';
-import { sendSessionsToGarmin } from '@/integrations/garmin/send';
+import { sendSessionsToGarmin, sendWalksToGarmin } from '@/integrations/garmin/send';
+import { logSync } from '@/integrations/sync-log';
 import {
   connectGymMaster,
   disconnectGymMaster,
@@ -245,8 +247,8 @@ const connectWithRedirect = async (redirect: StravaRedirect) => {
 const buildSubdomain = process.env.EXPO_PUBLIC_GYMMASTER_SUBDOMAIN?.trim() || null;
 
 /**
- * Pulls Garmin's latest, sends it the Titan sessions done without the watch, then pulls again so
- * they show as Garmin activities. Sending waits for a clean pull, or every session would look
+ * Pulls Garmin's latest, sends it the Titan sessions and walks done without the watch, then pulls
+ * again so they show as Garmin activities. Sending waits for a clean pull, or every session would look
  * missing from Garmin.
  */
 const GarminSync = ({ reload }: { reload: () => Promise<void> }) => {
@@ -259,13 +261,29 @@ const GarminSync = ({ reload }: { reload: () => Promise<void> }) => {
     attempt(async () => {
       setResult(null);
       if ((await syncFresh()).includes('garmin')) throw new Error('Couldn’t reach Garmin. Nothing was sent');
-      const sent = await sendSessionsToGarmin(db);
-      if (sent.length > 0) await syncFresh();
+      // Sessions and walks are sent one after the other, so they never refresh Garmin's login at
+      // the same time, and separately, so one failing doesn't hold back the other.
+      const [sessions] = await Promise.allSettled([sendSessionsToGarmin(db)]);
+      const [walks] = await Promise.allSettled([sendWalksToGarmin(db)]);
+      for (const [name, outcome] of [['sessions', sessions], ['walks', walks]] as const) {
+        if (outcome.status === 'rejected') logSync('garmin', `sending ${name} failed: ${errorMessage(outcome.reason)}`);
+      }
+      const sent = sessions.status === 'fulfilled' ? sessions.value : [];
+      const walkCount = walks.status === 'fulfilled' ? walks.value : 0;
+      if (sent.length + walkCount > 0) await syncFresh();
       await reload();
+      const parts = [
+        sent.length > 0 && `${sent.length} ${sent.length === 1 ? 'session' : 'sessions'} (${sent.map(formatDay).join(', ')})`,
+        walkCount > 0 && `${walkCount} ${walkCount === 1 ? 'walk' : 'walks'}`,
+      ].filter(Boolean);
+      const failures = [sessions.status === 'rejected' && 'sessions', walks.status === 'rejected' && 'walks'].filter(Boolean);
       setResult(
-        sent.length === 0
-          ? 'Garmin has every session'
-          : `Sent ${sent.length} ${sent.length === 1 ? 'session' : 'sessions'}: ${sent.map(formatDay).join(', ')}`,
+        [
+          parts.length > 0 ? `Sent ${parts.join(' and ')}` : failures.length === 0 && 'Garmin is up to date',
+          failures.length > 0 && `Couldn’t send ${failures.join(' or ')}. Try again later`,
+        ]
+          .filter(Boolean)
+          .join('. '),
       );
     });
 
@@ -527,6 +545,8 @@ const SettingsScreen = () => (
       AI
     </Text>
     <OpenAIKey />
+    <Rule weight="heavy" />
+    <WalkingSection />
     <Rule weight="heavy" />
     <Text variant="label" accessibilityRole="header">
       Notifications

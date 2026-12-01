@@ -1,14 +1,23 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { sessionDone } from '@/data/attendance';
-import { listAway, listBlocks, listDaysMissingFromGarmin, listTitanSetTimesOn, markSentToGarmin } from '@/data/db';
+import {
+  listAway,
+  listBlocks,
+  listDaysMissingFromGarmin,
+  listTitanSetTimesOn,
+  listWalksMissingFromGarmin,
+  markSentToGarmin,
+  markWalkSentToGarmin,
+} from '@/data/db';
 import { blockOn, daysBetween, dayPlan } from '@/data/schedule';
 import type { LocalDate } from '@/data/types';
 import { buildCatalog } from '@/data/volume';
-import { uploadActivityFile } from '@/integrations/garmin';
-import { strengthActivityFit } from '@/integrations/garmin/fit';
+import { fetchWeightKg, uploadActivityFile } from '@/integrations/garmin';
+import { strengthActivityFit, walkActivityFit } from '@/integrations/garmin/fit';
 import { logSync } from '@/integrations/sync-log';
 import { toLocalDateString } from '@/integrations/types';
+import { walkCalories } from '@/walks/estimate';
 
 /**
  * Moves a session's tick-off times onto its day, keeping their clock times. A session can be
@@ -58,4 +67,31 @@ export const sendSessionsToGarmin = async (db: SQLiteDatabase, now = new Date())
     logSync('garmin', `sent the ${day} session, ${sets.length} sets`);
   }
   return sent;
+};
+
+const sendWalks = async (db: SQLiteDatabase) => {
+  const walks = await listWalksMissingFromGarmin(db);
+  if (walks.length === 0) return 0;
+  const weightKg = await fetchWeightKg();
+  for (const walk of walks) {
+    const kcal = weightKg === null ? null : walkCalories(walk.minutes, walk.km, weightKg);
+    await uploadActivityFile(walkActivityFit({ ...walk, kcal }), `titan-walk-${walk.startedAt.replace(/\W/g, '')}.fit`);
+    await markWalkSentToGarmin(db, walk.startedAt);
+    logSync('garmin', `sent the ${walk.date} walk, ${walk.steps} steps`);
+  }
+  return walks.length;
+};
+
+// Logging a walk sends it in the background while "Sync with Garmin" may also be sending, so runs
+// queue up rather than both uploading the same walk.
+let walksQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Sends each walk logged by hand that Garmin Connect lacks, with its steps, and calories from the
+ * weight on the Garmin profile. Returns how many were sent.
+ */
+export const sendWalksToGarmin = (db: SQLiteDatabase): Promise<number> => {
+  const run = walksQueue.catch(() => undefined).then(() => sendWalks(db));
+  walksQueue = run;
+  return run;
 };

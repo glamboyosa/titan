@@ -20,6 +20,15 @@ describe('summarizeActivities', () => {
     expect(tiles).toEqual([{ kind: 'run', label: 'easy run', value: '32', unit: 'min · 5.1 km' }]);
   });
 
+  it('adds a walk logged by hand to the walks the watch recorded', () => {
+    const tiles = summarizeActivities([
+      row({ source: 'strava', kind: 'walk', externalId: 's1', durationMin: 30, distanceKm: 2.5 }),
+      row({ source: 'garmin', kind: 'walk', externalId: 'g1', durationMin: 30, distanceKm: 2.5 }),
+      row({ source: 'manual', kind: 'walk', externalId: '2026-12-01T18:00:00.000Z', durationMin: 60, distanceKm: 4.8 }),
+    ]);
+    expect(tiles).toEqual([{ kind: 'walk', label: 'Walk', value: '90', unit: 'min · 7.3 km' }]);
+  });
+
   it('adds up two strength entries without counting them', () => {
     expect(
       summarizeActivities([

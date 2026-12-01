@@ -8,7 +8,7 @@ import type { ActivitySource } from '@/integrations/types';
 
 export const databaseName = 'titan.db';
 
-export const schemaVersion = 9;
+export const schemaVersion = 10;
 
 /**
  * Runs once per launch before any screen reads the database (SQLiteProvider `onInit`).
@@ -188,6 +188,13 @@ export const initializeDatabase = async (db: SQLiteDatabase) => {
       // Days whose session this phone sent to Garmin Connect. Garmin's copy may fall outside the
       // days later syncs pull, so this keeps it from being sent again.
       await db.execAsync('CREATE TABLE garmin_sent (date TEXT PRIMARY KEY NOT NULL);');
+    }
+    if (row.user_version < 10) {
+      // Walks logged by hand carry their estimated steps, and whether Garmin Connect has them yet.
+      await db.execAsync(`
+        ALTER TABLE evidence ADD COLUMN steps INTEGER;
+        ALTER TABLE evidence ADD COLUMN garmin_sent INTEGER NOT NULL DEFAULT 0;
+      `);
     }
     await db.execAsync(`PRAGMA user_version = ${schemaVersion}`);
   });
@@ -436,12 +443,20 @@ export const listDaySets = (db: SQLiteDatabase, date: LocalDate) =>
     date,
   );
 
-/** Every synced or ticked activity on a day. */
+// A walk logged by hand and sent to Garmin comes back from Garmin, and from Strava if Garmin
+// forwards it, as a walk of the same length on the same day. That copy is left out, so the
+// hand-logged walk counts once whichever source wins.
+const notSentWalkCopy = `NOT (source != 'manual' AND kind = 'walk' AND EXISTS (
+         SELECT 1 FROM evidence logged WHERE logged.source = 'manual' AND logged.kind = 'walk' AND logged.garmin_sent = 1
+           AND logged.date = evidence.date AND ABS(logged.duration_min - evidence.duration_min) < 1
+       ))`;
+
+/** Every synced or ticked activity on a day, without the synced copies of hand-logged walks. */
 export const listDayEvidence = (db: SQLiteDatabase, date: LocalDate) =>
   db.getAllAsync<Omit<Evidence, 'date'>>(
     `SELECT source, kind, run_type AS runType, external_id AS externalId, duration_min AS durationMin,
        distance_km AS distanceKm
-     FROM evidence WHERE date = ? ORDER BY kind, source`,
+     FROM evidence WHERE date = ? AND ${notSentWalkCopy} ORDER BY kind, source`,
     date,
   );
 
@@ -520,8 +535,20 @@ export const upsertSteps = (db: SQLiteDatabase, { date, steps, goal }: DailyStep
     goal,
   );
 
+/**
+ * Daily steps: Garmin's count plus the estimated steps of walks logged by hand. Garmin's daily
+ * count only includes what the watch recorded, even for a walk sent to Garmin, so nothing counts twice.
+ */
 export const listStepsBetween = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>
-  db.getAllAsync<DailySteps>('SELECT date, steps, goal FROM daily_steps WHERE date BETWEEN ? AND ? ORDER BY date', from, to);
+  db.getAllAsync<DailySteps>(
+    `SELECT date, SUM(steps) AS steps, MAX(goal) AS goal FROM (
+       SELECT date, steps, goal FROM daily_steps
+       UNION ALL
+       SELECT date, steps, NULL AS goal FROM evidence WHERE source = 'manual' AND kind = 'walk' AND steps IS NOT NULL
+     ) WHERE date BETWEEN ? AND ? GROUP BY date ORDER BY date`,
+    from,
+    to,
+  );
 
 /** The latest day with a stored step count, or null before the first steps pull. */
 export const latestStepsDate = async (db: SQLiteDatabase) =>
@@ -551,16 +578,25 @@ export const setSyncedBackup = (db: SQLiteDatabase, backup: string) =>
 
 /**
  * Walks per day. Garmin and Strava often report the same walk, so each day counts one source's
- * walks, Strava's first, as the runs do.
+ * walks, Strava's first, as the runs do. Walks logged by hand are added on top, since no watch
+ * recorded them, in place of the copies that come back once they are sent to Garmin.
  */
 export const listWalksBetween = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>
   db.getAllAsync<DayWalks>(
-    `WITH by_source AS (
+    `WITH walks AS (
+       SELECT * FROM evidence WHERE kind = 'walk' AND date BETWEEN ? AND ? AND ${notSentWalkCopy}
+     ),
+     by_source AS (
        SELECT date, COUNT(*) AS walks, SUM(COALESCE(duration_min, 0)) AS minutes, SUM(COALESCE(distance_km, 0)) AS km,
-         ROW_NUMBER() OVER (PARTITION BY date ORDER BY CASE source WHEN 'strava' THEN 0 WHEN 'garmin' THEN 1 ELSE 2 END) AS rank
-       FROM evidence WHERE kind = 'walk' AND date BETWEEN ? AND ? GROUP BY date, source
+         ROW_NUMBER() OVER (PARTITION BY date ORDER BY CASE source WHEN 'strava' THEN 0 ELSE 1 END) AS rank
+       FROM walks WHERE source != 'manual' GROUP BY date, source
+     ),
+     picked AS (
+       SELECT date, walks, minutes, km FROM by_source WHERE rank = 1
+       UNION ALL
+       SELECT date, COUNT(*), SUM(COALESCE(duration_min, 0)), SUM(COALESCE(distance_km, 0)) FROM walks WHERE source = 'manual' GROUP BY date
      )
-     SELECT date, walks, minutes, km FROM by_source WHERE rank = 1 ORDER BY date`,
+     SELECT date, SUM(walks) AS walks, SUM(minutes) AS minutes, SUM(km) AS km FROM picked GROUP BY date ORDER BY date`,
     from,
     to,
   );
@@ -596,3 +632,26 @@ export const listTitanSetTimesOn = (db: SQLiteDatabase, date: LocalDate) =>
     "SELECT exercise, weight_kg AS weightKg, reps, completed_at AS completedAt FROM set_logs WHERE date = ? AND source = 'titan' ORDER BY completed_at",
     date,
   );
+
+export type LoggedWalk = { date: LocalDate; startedAt: string; minutes: number; km: number; steps: number };
+
+/** A walk done without the watch. Its start time is its id, so two walks a day stay apart. */
+export const logWalk = (db: SQLiteDatabase, walk: LoggedWalk) =>
+  db.runAsync(
+    "INSERT INTO evidence (date, source, kind, external_id, duration_min, distance_km, steps) VALUES (?, 'manual', 'walk', ?, ?, ?, ?)",
+    walk.date,
+    walk.startedAt,
+    walk.minutes,
+    walk.km,
+    walk.steps,
+  );
+
+/** Walks logged by hand that Garmin Connect doesn't have yet, oldest first. */
+export const listWalksMissingFromGarmin = (db: SQLiteDatabase) =>
+  db.getAllAsync<LoggedWalk>(
+    `SELECT date, external_id AS startedAt, duration_min AS minutes, distance_km AS km, steps FROM evidence
+     WHERE source = 'manual' AND kind = 'walk' AND garmin_sent = 0 AND steps IS NOT NULL ORDER BY external_id`,
+  );
+
+export const markWalkSentToGarmin = (db: SQLiteDatabase, startedAt: string) =>
+  db.runAsync("UPDATE evidence SET garmin_sent = 1 WHERE source = 'manual' AND kind = 'walk' AND external_id = ?", startedAt);

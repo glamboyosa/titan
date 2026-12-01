@@ -80,3 +80,40 @@ export const strengthActivityFit = (sets: SentSet[], notBefore: Date) => {
   for (const [number, message] of messages) encoder.onMesg(number, message);
   return encoder.close();
 };
+
+export type SentWalk = { startedAt: string; minutes: number; km: number; steps: number; kcal: number | null };
+
+/**
+ * A FIT walk with its distance, steps and calories. FIT counts walking in strides of two steps.
+ * With no calories, Garmin shows none rather than estimating them.
+ */
+export const walkActivityFit = ({ startedAt, minutes, km, steps, kcal }: SentWalk) => {
+  const M = Profile.MesgNum;
+  const start = new Date(startedAt);
+  const end = new Date(start.getTime() + minutes * 60000);
+  const seconds = minutes * 60;
+  const metres = km * 1000;
+  const totals = {
+    startTime: start,
+    totalElapsedTime: seconds,
+    totalTimerTime: seconds,
+    totalDistance: metres,
+    totalCycles: Math.round(steps / 2),
+    ...(kcal === null ? {} : { totalCalories: kcal }),
+    sport: 'walking',
+    subSport: 'generic',
+  };
+  const encoder = new Encoder();
+  const messages: [number, Record<string, unknown>][] = [
+    [M.FILE_ID, { type: 'activity', manufacturer: 'development', product: 1, serialNumber: 1, timeCreated: start }],
+    [M.EVENT, { timestamp: start, event: 'timer', eventType: 'start' }],
+    [M.RECORD, { timestamp: start, distance: 0 }],
+    [M.RECORD, { timestamp: end, distance: metres }],
+    [M.EVENT, { timestamp: end, event: 'timer', eventType: 'stopAll' }],
+    [M.LAP, { timestamp: end, ...totals }],
+    [M.SESSION, { timestamp: end, numLaps: 1, firstLapIndex: 0, ...totals }],
+    [M.ACTIVITY, { timestamp: end, totalTimerTime: seconds, numSessions: 1, type: 'manual', event: 'activity', eventType: 'stop' }],
+  ];
+  for (const [number, message] of messages) encoder.onMesg(number, message);
+  return encoder.close();
+};

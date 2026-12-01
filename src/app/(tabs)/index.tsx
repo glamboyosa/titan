@@ -6,6 +6,7 @@ import { AppState, View } from 'react-native';
 import { Screen } from '@/components/screen';
 import { DayCard } from '@/components/today/day-card';
 import { RunsCard } from '@/components/today/runs-card';
+import { WalkLog } from '@/components/today/walk-log';
 import { WeekStrip } from '@/components/today/week-strip';
 import { Button } from '@/components/ui/button';
 import { Rule } from '@/components/ui/rule';
@@ -143,6 +144,7 @@ const TodayScreen = () => {
           </Text>
         </View>
       )}
+      {day <= today && <WalkLog key={`walk-${day}`} day={day} />}
       <Rule weight="heavy" />
       {runs && (
         <RunsCard
