@@ -11,6 +11,8 @@ export type ExternalActivity = {
   kind: ActivityKind;
   durationMin?: number;
   distanceKm?: number;
+  /** Steps of a walk the watch didn't record, which the day's step total leaves out. */
+  steps?: number;
 };
 
 /** Formats a date as `YYYY-MM-DD` in the device's time zone, as the date filters expect. */

@@ -359,18 +359,20 @@ export const listRecentShortRuns = (db: SQLiteDatabase, maxMinutes: number, limi
  */
 export const upsertEvidence = (db: SQLiteDatabase, evidence: Evidence) =>
   db.runAsync(
-    `INSERT INTO evidence (date, source, kind, run_type, external_id, duration_min, distance_km)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO evidence (date, source, kind, run_type, external_id, duration_min, distance_km, steps)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (source, external_id) DO UPDATE SET
        date = excluded.date,
        kind = excluded.kind,
        run_type = CASE WHEN type_picked = 1 THEN run_type ELSE excluded.run_type END,
        duration_min = excluded.duration_min,
-       distance_km = excluded.distance_km
+       distance_km = excluded.distance_km,
+       steps = excluded.steps
      -- An unchanged activity isn't written, so a sync that finds nothing new changes nothing.
      WHERE date IS NOT excluded.date OR kind IS NOT excluded.kind
        OR (type_picked = 0 AND run_type IS NOT excluded.run_type)
-       OR duration_min IS NOT excluded.duration_min OR distance_km IS NOT excluded.distance_km`,
+       OR duration_min IS NOT excluded.duration_min OR distance_km IS NOT excluded.distance_km
+       OR steps IS NOT excluded.steps`,
     evidence.date,
     evidence.source,
     evidence.kind,
@@ -378,6 +380,7 @@ export const upsertEvidence = (db: SQLiteDatabase, evidence: Evidence) =>
     evidence.externalId,
     evidence.durationMin,
     evidence.distanceKm,
+    evidence.steps ?? null,
   );
 
 /** Logged sets per day, for attendance. Counting in SQL keeps a whole block's history cheap to load. */
@@ -535,16 +538,25 @@ export const upsertSteps = (db: SQLiteDatabase, { date, steps, goal }: DailyStep
     goal,
   );
 
+// For steps, a synced walk matching any walk logged by hand is its copy, sent or not: the other
+// phone may have sent it before this one heard.
+const notLoggedWalkCopy = `NOT (source != 'manual' AND EXISTS (
+         SELECT 1 FROM evidence logged WHERE logged.source = 'manual' AND logged.kind = 'walk'
+           AND logged.date = evidence.date AND ABS(logged.duration_min - evidence.duration_min) < 1
+       ))`;
+
 /**
- * Daily steps: Garmin's count plus the estimated steps of walks logged by hand. Garmin's daily
- * count only includes what the watch recorded, even for a walk sent to Garmin, so nothing counts twice.
+ * Daily steps: Garmin's count plus the steps of walks no watch recorded: walks logged by hand, and
+ * walks that reached Garmin another way, such as an uploaded file. Garmin's daily count only
+ * includes what the watch recorded, and Garmin's copy of a walk Titan sent is left out, so nothing
+ * counts twice.
  */
 export const listStepsBetween = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>
   db.getAllAsync<DailySteps>(
     `SELECT date, SUM(steps) AS steps, MAX(goal) AS goal FROM (
        SELECT date, steps, goal FROM daily_steps
        UNION ALL
-       SELECT date, steps, NULL AS goal FROM evidence WHERE source = 'manual' AND kind = 'walk' AND steps IS NOT NULL
+       SELECT date, steps, NULL AS goal FROM evidence WHERE kind = 'walk' AND steps IS NOT NULL AND ${notLoggedWalkCopy}
      ) WHERE date BETWEEN ? AND ? GROUP BY date ORDER BY date`,
     from,
     to,

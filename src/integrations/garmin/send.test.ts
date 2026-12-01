@@ -179,4 +179,26 @@ describe('sendWalksToGarmin', () => {
       { date: '2026-12-02', steps: 2000, goal: null },
     ]);
   });
+
+  it('adds the steps of a walk Garmin has that no watch recorded, and of a sent walk only once', async () => {
+    await upsertSteps(db, { date: '2026-12-01', steps: 3873, goal: 8620 });
+    // A walk uploaded straight to Garmin Connect: Garmin's day total leaves it out.
+    const uploaded = { date: '2026-12-01', kind: 'walk' as const, runType: null, durationMin: 60, distanceKm: 4.83, steps: 6000 };
+    await upsertEvidence(db, { ...uploaded, source: 'garmin', externalId: 'g-upload' });
+    expect(await listStepsBetween(db, '2026-12-01', '2026-12-01')).toEqual([{ date: '2026-12-01', steps: 9873, goal: 8620 }]);
+
+    // A walk logged in Titan and sent: Garmin's copy of it comes back with the same steps.
+    jest.mocked(fetchWeightKg).mockResolvedValue(119);
+    await logWalk(db, { ...walk, date: '2026-12-02', startedAt: '2026-12-02T10:00:00.000Z', minutes: 30, steps: 3000 });
+    await sendWalksToGarmin(db);
+    await upsertEvidence(db, { ...uploaded, date: '2026-12-02', durationMin: 30, steps: 3000, source: 'garmin', externalId: 'g-copy' });
+    expect(await listStepsBetween(db, '2026-12-02', '2026-12-02')).toEqual([{ date: '2026-12-02', steps: 3000, goal: null }]);
+  });
+
+  it('doesn’t count Garmin’s copy of a logged walk while this phone still thinks it unsent', async () => {
+    // The other phone sent it; this one has the logged walk but not yet the news.
+    await logWalk(db, { ...walk, minutes: 30, steps: 3000 });
+    await upsertEvidence(db, { date: '2026-12-01', kind: 'walk', runType: null, durationMin: 30, distanceKm: 2.4, steps: 3000, source: 'garmin', externalId: 'g-copy' });
+    expect(await listStepsBetween(db, '2026-12-01', '2026-12-01')).toEqual([{ date: '2026-12-01', steps: 3000, goal: null }]);
+  });
 });

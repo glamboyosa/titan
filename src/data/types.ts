@@ -66,6 +66,8 @@ export type Evidence = {
   externalId: string;
   durationMin: number | null;
   distanceKm: number | null;
+  /** Steps to add to the day: a walk logged in Titan, or one Garmin has that no watch recorded. */
+  steps?: number | null;
 };
 
 /** One day's run for this week's card: sources that report the same day merge into one. */

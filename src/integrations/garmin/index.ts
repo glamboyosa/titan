@@ -22,6 +22,9 @@ type GarminActivity = {
   activityType: { typeKey: string };
   duration?: number | null;
   distance?: number | null;
+  steps?: number | null;
+  /** `GARMIN` for a Garmin device; a file uploaded to Connect carries its own maker. */
+  manufacturer?: string | null;
 };
 
 const store = connectionStore<GarminToken>('garmin');
@@ -152,6 +155,21 @@ export const garminKindFor = (typeKey: string): ActivityKind => {
   return 'other';
 };
 
+/**
+ * Garmin's daily step total only counts what a Garmin device recorded. A walk that reached Connect
+ * another way, such as an uploaded file, keeps its steps so Titan can add them to the day. Without
+ * a maker or step count the walk is treated as the watch's, so nothing counts twice. This assumes
+ * the watch wasn't worn on that walk: if it was, its steps are already in the day's total.
+ */
+const uploadedWalkSteps = (activity: GarminActivity) =>
+  garminKindFor(activity.activityType.typeKey) === 'walk' &&
+  typeof activity.steps === 'number' &&
+  activity.steps > 0 &&
+  typeof activity.manufacturer === 'string' &&
+  activity.manufacturer.toUpperCase() !== 'GARMIN'
+    ? activity.steps
+    : undefined;
+
 export const normalizeGarminActivity = (activity: GarminActivity): ExternalActivity => ({
   source: 'garmin',
   externalId: String(activity.activityId),
@@ -159,6 +177,7 @@ export const normalizeGarminActivity = (activity: GarminActivity): ExternalActiv
   kind: garminKindFor(activity.activityType.typeKey),
   durationMin: typeof activity.duration === 'number' ? Math.round(activity.duration / 60) : undefined,
   distanceKm: typeof activity.distance === 'number' && activity.distance > 0 ? activity.distance / 1000 : undefined,
+  steps: uploadedWalkSteps(activity),
 });
 
 const isGarminActivity = (value: unknown): value is GarminActivity => {

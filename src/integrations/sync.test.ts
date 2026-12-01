@@ -42,6 +42,7 @@ describe('toEvidence', () => {
       externalId: '1',
       durationMin: 40,
       distanceKm: 7,
+      steps: null,
     });
     expect(toEvidence({ source: 'garmin', externalId: '2', startedAt: '2026-11-27T18:00:00', kind: 'strength', durationMin: 60 }, []))
       .toMatchObject({ kind: 'strength', runType: null });
@@ -364,6 +365,8 @@ describe('upsertEvidence', () => {
 
     expect(await upsertEvidence(db, evidence)).toMatchObject({ changes: 0 });
     expect(await upsertEvidence(db, { ...evidence, durationMin: 31 })).toMatchObject({ changes: 1 });
+    // A walk synced before Titan read steps gains them on the next sync.
+    expect(await upsertEvidence(db, { ...evidence, durationMin: 31, steps: 4000 })).toMatchObject({ changes: 1 });
   });
 });
 

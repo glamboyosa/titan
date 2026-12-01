@@ -55,6 +55,7 @@ export const toEvidence = (activity: ExternalActivity, recentPaces: number[]): E
     externalId: activity.externalId,
     durationMin,
     distanceKm,
+    steps: activity.steps ?? null,
   };
 };
 

@@ -225,6 +225,15 @@ describe('normalizeGarminActivity', () => {
     expect(garminKindFor(typeKey)).toBe(kind);
   });
 
+  it('keeps the steps of a walk that reached Garmin from somewhere other than a Garmin device', () => {
+    const walk = { ...activity(9, 'walking'), steps: 6000 };
+    expect(normalizeGarminActivity({ ...walk, manufacturer: 'DEVELOPMENT' }).steps).toBe(6000);
+    // The watch's walks are already in Garmin's day total, and an unknown maker is treated as the watch.
+    expect(normalizeGarminActivity({ ...walk, manufacturer: 'GARMIN' }).steps).toBeUndefined();
+    expect(normalizeGarminActivity(walk).steps).toBeUndefined();
+    expect(normalizeGarminActivity({ ...activity(10), steps: 5000, manufacturer: 'DEVELOPMENT' }).steps).toBeUndefined();
+  });
+
   it('leaves out duration and distance when Garmin sends null', () => {
     const normalized = normalizeGarminActivity({ ...activity(8, 'strength_training'), duration: null, distance: null });
     expect(normalized.durationMin).toBeUndefined();
