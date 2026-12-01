@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode
 import { View } from 'react-native';
 
 import { TitanMark } from '@/components/brand/titan-mark';
-import { DayDetail } from '@/components/recap/day-detail';
+import { DayActivities, DaySets, DayStatus } from '@/components/recap/day-detail';
 import { canShareImage, shareImage } from '@/components/recap/share-image';
 import { VolumeBars } from '@/components/recap/volume-bars';
 import { Screen } from '@/components/screen';
@@ -207,7 +207,9 @@ const DayCard = ({ loaded, period, today, away, sharing }: DayCardProps) => {
           value={recap.volume > 0 && recap.volumeChange !== null ? signedKg(recap.volumeChange) : '—'}
         />
       </StatGrid>
-      {day && <DayDetail date={period.start} today={today} blocks={loaded.blocks} away={away} sets={day.sets} evidence={day.evidence} setsOnly={sharing} />}
+      {/* The shared image is the volume and the day's activities; the rest is for the screen. */}
+      {day && <DayActivities evidence={day.evidence} />}
+      {day && !sharing && <DayStatus date={period.start} today={today} blocks={loaded.blocks} away={away} sets={day.sets} evidence={day.evidence} />}
       {recap.empty && (
         <EmptyPanel>
           {period.start > today
@@ -215,7 +217,7 @@ const DayCard = ({ loaded, period, today, away, sharing }: DayCardProps) => {
             : 'Sets you log, runs and strength sessions from Garmin and Strava, and gym check-ins show here.'}
         </EmptyPanel>
       )}
-      {recap.prs.length > 0 && (
+      {!sharing && recap.prs.length > 0 && (
         <Section title="New PRs">
           <PrRows prs={recap.prs} />
         </Section>
@@ -226,6 +228,7 @@ const DayCard = ({ loaded, period, today, away, sharing }: DayCardProps) => {
           <Rule />
         </Section>
       )}
+      {day && !sharing && <DaySets blocks={loaded.blocks} sets={day.sets} />}
     </>
   );
 };
@@ -336,7 +339,7 @@ const RecapScreen = () => {
   const [garmin, setGarmin] = useState(false);
   const [importing, setImporting] = useState<{ done: number; total: number } | null>(null);
   const [importNote, setImportNote] = useState<string>();
-  // While a day is being shared, its card drops everything but the weights and sets.
+  // While a day is being shared, its card drops to the volume and the day's activities.
   const [sharing, setSharing] = useState(false);
 
   const today = training?.today;
