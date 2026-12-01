@@ -26,6 +26,12 @@ describe('scheduled blocks', () => {
       DROP TABLE blocks;
       DROP TABLE sync_runs;
       DROP TABLE daily_steps;
+      DROP TABLE deletions;
+      DROP TABLE site_state;
+      DROP TRIGGER away_deleted;
+      DROP TRIGGER set_logs_deleted;
+      DROP TRIGGER away_added;
+      DROP TRIGGER set_logs_added;
       CREATE TABLE blocks (id TEXT PRIMARY KEY NOT NULL, definition TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 0);
       CREATE UNIQUE INDEX blocks_one_active ON blocks (active) WHERE active = 1;
       PRAGMA user_version = 2;

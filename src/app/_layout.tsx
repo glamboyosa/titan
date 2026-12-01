@@ -8,6 +8,7 @@ import { useEffect } from 'react';
 import { SplashHandoff } from '@/components/brand/splash-handoff';
 import { DevImport } from '@/components/dev-import';
 import { databaseName, initializeDatabase } from '@/data/db';
+import { useSiteSync } from '@/hooks/use-site-sync';
 import { useNotificationScheduler } from '@/notifications/use-notification-scheduler';
 import { fontAssets } from '@/theme/fonts';
 import { ThemeProvider, useTheme } from '@/theme/theme-provider';
@@ -21,6 +22,7 @@ export const unstable_settings = { anchor: '(tabs)' };
 const RootStack = () => {
   const { colors, scheme } = useTheme();
   useNotificationScheduler();
+  useSiteSync();
   return (
     <>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />

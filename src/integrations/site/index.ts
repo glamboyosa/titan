@@ -1,0 +1,108 @@
+import type { SQLiteDatabase } from 'expo-sqlite';
+
+import { exportBackup, mergeBackup, parseBackup, rowText, type Backup } from '@/data/backup';
+import { getSiteState, setPublishedSummary, setSyncedBackup } from '@/data/db';
+import { buildSiteSummary } from '@/data/site-summary';
+import { deleteItemAsync, getItemAsync, setItemAsync } from '@/integrations/secure-storage';
+import { logSync } from '@/integrations/sync-log';
+
+// The site is public, so its address can live in the code. The token comes from Settings, kept in
+// SecureStore like the other logins, or else from the build. The owner chose to build it in for
+// their own phones; it ships inside the app, so it only reaches Titan's two keys on the site.
+const siteUrl = 'https://www.glamboyosa.xyz';
+const tokenKey = 'site.token';
+const builtInToken = process.env.EXPO_PUBLIC_TITAN_SYNC_TOKEN || null;
+// Another phone can upload between this phone's read and write. Each retry merges its upload first.
+const maxAttempts = 3;
+
+const readToken = async () => (await getItemAsync(tokenKey)) ?? builtInToken;
+
+/** Where the token comes from: saved in Settings, built into this app, or missing. */
+export const siteTokenSource = async () => ((await getItemAsync(tokenKey)) ? 'saved' : builtInToken ? 'built-in' : null);
+export const saveSiteToken = (token: string) => setItemAsync(tokenKey, token);
+export const removeSiteToken = () => deleteItemAsync(tokenKey);
+
+const request = (token: string, path: string, init: { method: string; body?: string } = { method: 'GET' }) =>
+  fetch(`${siteUrl}${path}`, {
+    ...init,
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+  });
+
+/** The history as comparable text, with rows sorted. See `rowText`. */
+const historyText = (backup: Backup) =>
+  JSON.stringify(
+    Object.entries(backup.tables)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([table, rows]) => [
+        table,
+        rows.map((row) => rowText(table, row)).sort(),
+      ]),
+  );
+
+/**
+ * Shares this phone's history with the other phones through the website: reads the shared copy,
+ * merges it here, and uploads the result if it differs. Each upload is a full snapshot, so a retry
+ * replaces rather than adds. Returns whether the history on this phone changed.
+ */
+const shareHistory = async (db: SQLiteDatabase, token: string) => {
+  const { syncedBackup } = await getSiteState(db);
+  const base = syncedBackup ? parseBackup(syncedBackup) : undefined;
+  let changed = false;
+
+  for (let attempt = 1; ; attempt += 1) {
+    const response = await request(token, '/api/titan/sync');
+    if (!response.ok) throw new Error(`Site sync read failed with ${response.status}`);
+    const shared = (await response.json()) as { revision: number; backup: unknown };
+    let local = await exportBackup(db);
+    const remote = shared.backup ? parseBackup(JSON.stringify(shared.backup)) : null;
+    if (remote && historyText(remote) !== historyText(local)) {
+      await mergeBackup(db, remote, base);
+      const merged = await exportBackup(db);
+      changed ||= historyText(merged) !== historyText(local);
+      local = merged;
+    }
+    if (!remote || historyText(remote) !== historyText(local)) {
+      const upload = await request(token, '/api/titan/sync', {
+        method: 'PUT',
+        body: JSON.stringify({ baseRevision: shared.revision, backup: local }),
+      });
+      logSync('site', `history upload ${upload.status}, attempt ${attempt}`);
+      if (upload.status === 409 && attempt < maxAttempts) continue;
+      if (!upload.ok) throw new Error(`Site sync upload failed with ${upload.status}`);
+    }
+    await setSyncedBackup(db, JSON.stringify(local));
+    return changed;
+  }
+};
+
+const publishSummary = async (db: SQLiteDatabase, token: string, now: Date) => {
+  const summary = await buildSiteSummary(db, now, Intl.DateTimeFormat().resolvedOptions().timeZone);
+  // Compared without its timestamp, so an unchanged summary isn't uploaded on every open.
+  const content = JSON.stringify({ ...summary, generatedAt: undefined });
+  if (content === (await getSiteState(db)).publishedSummary) return;
+  const published = await request(token, '/api/titan/summary', { method: 'PUT', body: JSON.stringify(summary) });
+  logSync('site', `summary upload ${published.status}`);
+  if (!published.ok) throw new Error(`Summary upload failed with ${published.status}`);
+  await setPublishedSummary(db, content);
+};
+
+/**
+ * Shares the history between phones, then publishes the homepage summary. The summary goes out
+ * even when sharing fails, so the homepage stays current. Returns whether the history on this
+ * phone changed, or null when no token is set.
+ */
+export const syncWithSite = async (db: SQLiteDatabase, now = new Date()) => {
+  const token = await readToken();
+  if (!token) return null;
+  // try/catch so the summary still goes out; the sharing error is reported after it.
+  let sharingError: unknown = null;
+  let changed = false;
+  try {
+    changed = await shareHistory(db, token);
+  } catch (error) {
+    sharingError = error;
+  }
+  await publishSummary(db, token, now);
+  if (sharingError) throw sharingError;
+  return changed;
+};

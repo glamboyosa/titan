@@ -1,5 +1,5 @@
 import { exportBackup, importBackup, mergeBackup, parseBackup } from '@/data/backup';
-import { addAway, initializeDatabase, insertSet, listAway, listRuns, listSetsBetween, listSetsOn, replaceGarminSets, schemaVersion, tickRun } from '@/data/db';
+import { addAway, deleteAway, deleteSet, initializeDatabase, insertSet, listAway, setRunType, listRuns, listSetsBetween, listSetsOn, replaceGarminSets, schemaVersion, tickRun } from '@/data/db';
 import { openTestDatabase } from '@/integrations/test-utils';
 
 const seeded = async () => {
@@ -40,7 +40,10 @@ describe('backup', () => {
 
   it('reads an export from version 4, whose tables are unchanged', () => {
     const tables = { blocks: [], away: [], set_logs: [], evidence: [] };
-    expect(parseBackup(JSON.stringify({ app: 'titan', schemaVersion: 4, exportedAt: '2026-11-30T00:00:00Z', tables })).tables).toEqual(tables);
+    expect(parseBackup(JSON.stringify({ app: 'titan', schemaVersion: 4, exportedAt: '2026-11-30T00:00:00Z', tables })).tables).toEqual({
+      ...tables,
+      deletions: [],
+    });
   });
 
   it('refuses a column that the table does not have, so file text never becomes SQL', async () => {
@@ -88,5 +91,81 @@ describe('mergeBackup', () => {
     expect(await mergeBackup(db, backup)).toEqual({ sets: 0, activities: 0 });
     expect(await listSetsOn(db, '2026-11-30')).toHaveLength(1);
     expect(await listAway(db)).toHaveLength(1);
+  });
+
+  it('removes what the other phone deleted, and doesn’t bring it back to that phone', async () => {
+    const iphoneDb = await seeded();
+    const { db: pixel } = openTestDatabase();
+    await initializeDatabase(pixel);
+    await mergeBackup(pixel, parseBackup(JSON.stringify(await exportBackup(iphoneDb))));
+    const pixelBeforeDelete = await exportBackup(pixel);
+
+    const [set] = await listSetsOn(iphoneDb, '2026-11-30');
+    await deleteSet(iphoneDb, set.id);
+    await deleteAway(iphoneDb, (await listAway(iphoneDb))[0].id);
+    await mergeBackup(pixel, parseBackup(JSON.stringify(await exportBackup(iphoneDb))));
+
+    expect(await listSetsOn(pixel, '2026-11-30')).toEqual([]);
+    expect(await listAway(pixel)).toEqual([]);
+
+    // The iPhone hears back from the Pixel's copy from before the delete reached it.
+    await mergeBackup(iphoneDb, parseBackup(JSON.stringify(pixelBeforeDelete)));
+    expect(await listSetsOn(iphoneDb, '2026-11-30')).toEqual([]);
+    expect(await listAway(iphoneDb)).toEqual([]);
+  });
+
+  it('keeps watch sets out of the deletion markers, since each phone rebuilds them from Garmin', async () => {
+    const db = await seeded();
+    await replaceGarminSets(db, '2026-11-28', [{ exercise: 'Row', setIndex: 1, weightKg: 40, reps: 10, completedAt: '2026-11-28T10:00:00Z' }]);
+    await replaceGarminSets(db, '2026-11-28', []);
+    expect((await exportBackup(db)).tables.deletions).toEqual([]);
+  });
+
+  it('takes the other phone’s edit when this phone hasn’t changed the entry since they last agreed', async () => {
+    const iphone = await seeded();
+    const { db: pixel } = openTestDatabase();
+    await initializeDatabase(pixel);
+    await mergeBackup(pixel, await exportBackup(iphone));
+    const agreed = await exportBackup(pixel);
+
+    await setRunType(iphone, '2026-11-30', 'long');
+    await mergeBackup(pixel, await exportBackup(iphone), agreed);
+    expect(await listRuns(pixel, '2026-11-30', '2026-11-30')).toMatchObject([{ runType: 'long' }]);
+
+    // An edit made here since the phones agreed wins over the other phone's older copy.
+    await setRunType(pixel, '2026-11-30', 'speed');
+    await mergeBackup(pixel, agreed, agreed);
+    expect(await listRuns(pixel, '2026-11-30', '2026-11-30')).toMatchObject([{ runType: 'speed' }]);
+  });
+
+  it('keeps an entry added back after a delete, on this phone and the next merge', async () => {
+    const db = await seeded();
+    const [trip] = await listAway(db);
+    await deleteAway(db, trip.id);
+    const agreed = await exportBackup(db);
+
+    await addAway(db, { startDate: '2026-12-04', endDate: '2026-12-07', note: 'Trip' });
+    await mergeBackup(db, agreed, agreed);
+
+    expect(await listAway(db)).toMatchObject([{ startDate: '2026-12-04', note: 'Trip' }]);
+  });
+
+  it('keeps an entry the other phone added back after both phones had deleted it', async () => {
+    const iphone = await seeded();
+    const [trip] = await listAway(iphone);
+    await deleteAway(iphone, trip.id);
+    const agreed = await exportBackup(iphone);
+    const { db: pixel } = openTestDatabase();
+    await initializeDatabase(pixel);
+    await mergeBackup(pixel, agreed);
+
+    await addAway(pixel, { startDate: '2026-12-04', endDate: '2026-12-07', note: 'Trip' });
+    const pixelUpload = await exportBackup(pixel);
+    await mergeBackup(iphone, pixelUpload, agreed);
+    expect(await listAway(iphone)).toMatchObject([{ note: 'Trip' }]);
+
+    // The Pixel then hears back from the iPhone and keeps the trip too.
+    await mergeBackup(pixel, await exportBackup(iphone), pixelUpload);
+    expect(await listAway(pixel)).toMatchObject([{ note: 'Trip' }]);
   });
 });

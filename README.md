@@ -47,12 +47,14 @@ Create `.env` in the project root. It is gitignored.
 EXPO_PUBLIC_STRAVA_CLIENT_ID=
 EXPO_PUBLIC_STRAVA_CLIENT_SECRET=
 EXPO_PUBLIC_GYMMASTER_SUBDOMAIN=
+EXPO_PUBLIC_TITAN_SYNC_TOKEN=
 ```
 
 | Variable | Where it comes from |
 | --- | --- |
 | `EXPO_PUBLIC_STRAVA_CLIENT_ID`, `EXPO_PUBLIC_STRAVA_CLIENT_SECRET` | A Strava API app at [strava.com/settings/api](https://www.strava.com/settings/api). Set its Authorization Callback Domain to `localhost`. |
 | `EXPO_PUBLIC_GYMMASTER_SUBDOMAIN` | Optional. The `<gym>` part of your gym's `<gym>.gymmasteronline.com` portal. If it is empty, Settings asks for it. |
+| `EXPO_PUBLIC_TITAN_SYNC_TOKEN` | Optional. The same value as `TITAN_SYNC_TOKEN` on the website. It lets the phones share history through glamboyosa.xyz and publish the homepage summary. If it is empty, Settings → Website asks for it. Anyone with the build can use it to read and overwrite that shared history, so only build it in for your own phones. |
 
 `EXPO_PUBLIC_*` values are compiled into the app bundle, so anyone with the build can read them. Strava has no PKCE flow, so its client secret ships this way. Rotate it in Strava's settings if needed.
 

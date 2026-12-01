@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { getSyncedOn, getSyncRun, initializeDatabase, listRuns, listStepsBetween, setRunType, setSyncedOn, tickRun } from '@/data/db';
+import { getSyncedOn, getSyncRun, initializeDatabase, listRuns, listStepsBetween, schemaVersion, setRunType, setSyncedOn, tickRun, upsertEvidence } from '@/data/db';
 import * as garmin from '@/integrations/garmin';
 import * as gymmaster from '@/integrations/gymmaster';
 import * as strava from '@/integrations/strava';
@@ -299,6 +299,11 @@ describe('initializeDatabase', () => {
     sqlite.exec(`
       CREATE TABLE blocks (id TEXT PRIMARY KEY NOT NULL, definition TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 0);
       CREATE UNIQUE INDEX blocks_one_active ON blocks (active) WHERE active = 1;
+      CREATE TABLE away (id INTEGER PRIMARY KEY NOT NULL, start_date TEXT NOT NULL, end_date TEXT NOT NULL, note TEXT NOT NULL DEFAULT '');
+      CREATE TABLE set_logs (
+        id INTEGER PRIMARY KEY NOT NULL, date TEXT NOT NULL, exercise TEXT NOT NULL, set_index INTEGER NOT NULL,
+        weight_kg REAL NOT NULL, reps INTEGER NOT NULL, rir INTEGER, completed_at TEXT NOT NULL, source TEXT NOT NULL
+      );
       CREATE TABLE evidence (
         id INTEGER PRIMARY KEY NOT NULL,
         date TEXT NOT NULL,
@@ -316,7 +321,7 @@ describe('initializeDatabase', () => {
 
     await initializeDatabase(db);
 
-    expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
+    expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: schemaVersion });
     expect(sqlite.prepare('SELECT run_type, type_picked FROM evidence').all()).toEqual([
       { run_type: 'easy', type_picked: 0 },
     ]);
@@ -327,7 +332,7 @@ describe('initializeDatabase', () => {
     const { db } = openTestDatabase();
     await initializeDatabase(db);
     await setSyncedOn(db, 'gymmaster', '2026-11-29');
-    await db.execAsync('DROP TABLE sync_runs; DROP TABLE daily_steps; PRAGMA user_version = 3;');
+    await db.execAsync('DROP TABLE sync_runs; DROP TABLE daily_steps; DROP TABLE deletions; DROP TABLE site_state; DROP TRIGGER blocks_deleted; DROP TRIGGER away_deleted; DROP TRIGGER set_logs_deleted; DROP TRIGGER blocks_added; DROP TRIGGER away_added; DROP TRIGGER set_logs_added; PRAGMA user_version = 3;');
 
     await initializeDatabase(db);
 
@@ -345,5 +350,17 @@ describe('tickRun', () => {
     expect(await listRuns(db, '2026-11-30', '2026-11-30')).toEqual([
       { date: '2026-11-30', runType: 'long', durationMin: null },
     ]);
+  });
+});
+
+describe('upsertEvidence', () => {
+  it('writes nothing when a sync brings back an unchanged activity, so the site isn’t asked to sync', async () => {
+    const { db } = openTestDatabase();
+    await initializeDatabase(db);
+    const evidence = { date: '2026-11-27', source: 'strava', kind: 'run', runType: 'easy', externalId: '1', durationMin: 30, distanceKm: 5 } as const;
+    await upsertEvidence(db, evidence);
+
+    expect(await upsertEvidence(db, evidence)).toMatchObject({ changes: 0 });
+    expect(await upsertEvidence(db, { ...evidence, durationMin: 31 })).toMatchObject({ changes: 1 });
   });
 });

@@ -8,14 +8,16 @@ import type { ActivitySource } from '@/integrations/types';
 
 export const databaseName = 'titan.db';
 
-export const schemaVersion = 5;
+export const schemaVersion = 7;
 
 /**
  * Runs once per launch before any screen reads the database (SQLiteProvider `onInit`).
  * Each migration and its `user_version` bump share a transaction so a failure rolls both back.
  */
 export const initializeDatabase = async (db: SQLiteDatabase) => {
-  await db.execAsync('PRAGMA journal_mode = WAL;');
+  // The site sync merges on a second connection. A set logged meanwhile waits for it instead of
+  // failing with "database is locked".
+  await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
 
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   if (!row) throw new Error('Could not read the database schema version');
@@ -109,6 +111,53 @@ export const initializeDatabase = async (db: SQLiteDatabase) => {
           steps INTEGER NOT NULL,
           goal INTEGER
         );
+      `);
+    }
+    if (row.user_version < 6) {
+      // Phones share their history through the website. A deleted row leaves a marker, keyed like
+      // the backup merge matches rows, so the delete reaches the other phone instead of the row
+      // coming back from it. Watch sets are left out: each phone rebuilds them from Garmin.
+      // `site_state` keeps the last summary the website accepted, so a failed upload is retried.
+      await db.execAsync(`
+        CREATE TABLE deletions (
+          table_name TEXT NOT NULL,
+          entry_key TEXT NOT NULL,
+          deleted_at TEXT NOT NULL,
+          PRIMARY KEY (table_name, entry_key)
+        );
+        CREATE TRIGGER blocks_deleted AFTER DELETE ON blocks BEGIN
+          INSERT OR IGNORE INTO deletions VALUES ('blocks', json_array(OLD.id), strftime('%Y-%m-%dT%H:%M:%fZ'));
+        END;
+        CREATE TRIGGER away_deleted AFTER DELETE ON away BEGIN
+          INSERT OR IGNORE INTO deletions
+          VALUES ('away', json_array(OLD.start_date, OLD.end_date, OLD.note), strftime('%Y-%m-%dT%H:%M:%fZ'));
+        END;
+        CREATE TRIGGER set_logs_deleted AFTER DELETE ON set_logs WHEN OLD.source = 'titan' BEGIN
+          INSERT OR IGNORE INTO deletions
+          VALUES ('set_logs', json_array(OLD.date, OLD.exercise, OLD.set_index, OLD.completed_at), strftime('%Y-%m-%dT%H:%M:%fZ'));
+        END;
+        CREATE TABLE site_state (
+          id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+          published_summary TEXT
+        );
+      `);
+    }
+    if (row.user_version < 7) {
+      // Adding an entry back clears its deletion marker, so the next merge doesn't delete it again.
+      // `synced_backup` is the history as the phones last agreed on it: the base that tells an edit
+      // made here from one made on the other phone.
+      await db.execAsync(`
+        CREATE TRIGGER blocks_added AFTER INSERT ON blocks BEGIN
+          DELETE FROM deletions WHERE table_name = 'blocks' AND entry_key = json_array(NEW.id);
+        END;
+        CREATE TRIGGER away_added AFTER INSERT ON away BEGIN
+          DELETE FROM deletions WHERE table_name = 'away' AND entry_key = json_array(NEW.start_date, NEW.end_date, NEW.note);
+        END;
+        CREATE TRIGGER set_logs_added AFTER INSERT ON set_logs WHEN NEW.source = 'titan' BEGIN
+          DELETE FROM deletions
+          WHERE table_name = 'set_logs' AND entry_key = json_array(NEW.date, NEW.exercise, NEW.set_index, NEW.completed_at);
+        END;
+        ALTER TABLE site_state ADD COLUMN synced_backup TEXT;
       `);
     }
     await db.execAsync(`PRAGMA user_version = ${schemaVersion}`);
@@ -281,7 +330,11 @@ export const upsertEvidence = (db: SQLiteDatabase, evidence: Evidence) =>
        kind = excluded.kind,
        run_type = CASE WHEN type_picked = 1 THEN run_type ELSE excluded.run_type END,
        duration_min = excluded.duration_min,
-       distance_km = excluded.distance_km`,
+       distance_km = excluded.distance_km
+     -- An unchanged activity isn't written, so a sync that finds nothing new changes nothing.
+     WHERE date IS NOT excluded.date OR kind IS NOT excluded.kind
+       OR (type_picked = 0 AND run_type IS NOT excluded.run_type)
+       OR duration_min IS NOT excluded.duration_min OR distance_km IS NOT excluded.distance_km`,
     evidence.date,
     evidence.source,
     evidence.kind,
@@ -448,3 +501,29 @@ export const latestStepsDate = async (db: SQLiteDatabase) =>
 /** Sets logged in Titan on a day; a watch's imported sets aren't counted. */
 export const countTitanSetsOn = async (db: SQLiteDatabase, date: LocalDate) =>
   (await db.getFirstAsync<{ count: number }>("SELECT COUNT(*) AS count FROM set_logs WHERE source = 'titan' AND date = ?", date))?.count ?? 0;
+
+/** What the website last accepted: the summary without its timestamp, and the shared history. */
+export const getSiteState = async (db: SQLiteDatabase) =>
+  (await db.getFirstAsync<{ publishedSummary: string | null; syncedBackup: string | null }>(
+    'SELECT published_summary AS publishedSummary, synced_backup AS syncedBackup FROM site_state WHERE id = 1',
+  )) ?? { publishedSummary: null, syncedBackup: null };
+
+export const setPublishedSummary = (db: SQLiteDatabase, summary: string) =>
+  db.runAsync(
+    'INSERT INTO site_state (id, published_summary) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET published_summary = excluded.published_summary',
+    summary,
+  );
+
+export const setSyncedBackup = (db: SQLiteDatabase, backup: string) =>
+  db.runAsync(
+    'INSERT INTO site_state (id, synced_backup) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET synced_backup = excluded.synced_backup',
+    backup,
+  );
+
+/** Sets logged in Titan per day, newest first: where the site looks for the last finished session. */
+export const listTitanSetCountsBetween = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>
+  db.getAllAsync<{ date: LocalDate; count: number }>(
+    "SELECT date, COUNT(*) AS count FROM set_logs WHERE source = 'titan' AND date BETWEEN ? AND ? GROUP BY date ORDER BY date DESC",
+    from,
+    to,
+  );

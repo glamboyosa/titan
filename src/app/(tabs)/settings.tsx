@@ -8,6 +8,7 @@ import { LoginSheet, type LoginPage } from '@/components/login-sheet';
 import { NotificationSettingsSection } from '@/components/notification-settings';
 import { Screen } from '@/components/screen';
 import { DataSection } from '@/components/settings/data-section';
+import { SiteSection } from '@/components/settings/site-section';
 import { Button } from '@/components/ui/button';
 import { Rule } from '@/components/ui/rule';
 import { Text } from '@/components/ui/text';
@@ -492,6 +493,8 @@ const SettingsScreen = () => (
       Notifications
     </Text>
     <NotificationSettingsSection />
+    <Rule weight="heavy" />
+    <SiteSection />
     <Rule weight="heavy" />
     <DataSection />
   </Screen>
