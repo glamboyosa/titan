@@ -17,6 +17,9 @@ importers:
       '@expo-google-fonts/jetbrains-mono':
         specifier: ^0.4.1
         version: 0.4.1
+      '@garmin/fitsdk':
+        specifier: ^21.222.0
+        version: 21.222.0
       expo:
         specifier: ~58.1.0
         version: 58.1.0(@babel/core@7.29.16)(@expo/dom-webview@58.0.2)(@expo/metro-runtime@58.0.17)(expo-router@58.0.33)(react-dom@19.3.0(react@19.3.0))(react-native-web@0.21.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react-native-webview@14.0.1(react-native@0.88.1(@babel/core@7.29.16)(@react-native/metro-config@0.88.1(@babel/core@7.29.16))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0))(react-native-worklets@0.13.0(@babel/core@7.29.16)(@react-native/metro-config@0.88.1(@babel/core@7.29.16))(react-native@0.88.1(@babel/core@7.29.16)(@react-native/metro-config@0.88.1(@babel/core@7.29.16))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.16)(@react-native/metro-config@0.88.1(@babel/core@7.29.16))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)(typescript@6.0.3)
@@ -890,6 +893,9 @@ packages:
   '@expo/xcpretty@4.4.7':
     resolution: {integrity: sha512-EbxYllZ7/ozONVZd425cm4XnolfW+AmSFT5aP7Jdno6oc3WrYQcHz2CO20z/2rwWwYgztmV2PXvYH+BQ8YFjqg==}
     hasBin: true
+
+  '@garmin/fitsdk@21.222.0':
+    resolution: {integrity: sha512-YIo/bPfvENuBKECsAT0wWromTy66Yxw3UqRB1FuAJIs8KMoJCkVPgqnUanFxkZwcAXgIN2qXaeFeRt7rvYlB0g==}
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -6105,6 +6111,8 @@ snapshots:
       '@babel/code-frame': 7.29.7
       chalk: 4.1.2
       js-yaml: 4.3.2
+
+  '@garmin/fitsdk@21.222.0': {}
 
   '@humanfs/core@0.19.2':
     dependencies:

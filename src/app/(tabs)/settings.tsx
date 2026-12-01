@@ -16,6 +16,7 @@ import { getSyncRun, type SyncRun } from '@/data/db';
 import { formatDay } from '@/data/schedule';
 import type { ConnectionStatus } from '@/integrations/connection';
 import { connectGarmin, disconnectGarmin, findGarminTicket, garminSignInUrl, garminStatus } from '@/integrations/garmin';
+import { sendSessionsToGarmin } from '@/integrations/garmin/send';
 import {
   connectGymMaster,
   disconnectGymMaster,
@@ -98,6 +99,8 @@ type ConnectionProps<T> = {
   signInWith?: (url: string) => Promise<T | null>;
   /** Fields the sign-in page needs first, shown while signed out. */
   children?: ReactNode;
+  /** Shown while connected. `reload` re-reads the status and last sync after the action runs. */
+  connectedAction?: (reload: () => Promise<void>) => ReactNode;
 };
 
 const Connection = <T,>({
@@ -112,6 +115,7 @@ const Connection = <T,>({
   isDetour,
   signInWith,
   children,
+  connectedAction,
 }: ConnectionProps<T>) => {
   const db = useSQLiteContext();
   const { colors } = useTheme();
@@ -177,6 +181,7 @@ const Connection = <T,>({
         </View>
       </View>
       {connected && <Text tone="muted">{syncLabel(syncRun)}</Text>}
+      {connected && connectedAction?.(load)}
       {(current === 'disconnected' || current === 'expired') && (
         <>
           {current === 'expired' && <Text tone="muted">{name} stopped accepting Titan’s login.</Text>}
@@ -238,6 +243,39 @@ const connectWithRedirect = async (redirect: StravaRedirect) => {
 
 // Set per build (EAS env var, or `.env` locally) so the gym's portal never appears in this public repo.
 const buildSubdomain = process.env.EXPO_PUBLIC_GYMMASTER_SUBDOMAIN?.trim() || null;
+
+/**
+ * Pulls Garmin's latest, sends it the Titan sessions done without the watch, then pulls again so
+ * they show as Garmin activities. Sending waits for a clean pull, or every session would look
+ * missing from Garmin.
+ */
+const GarminSync = ({ reload }: { reload: () => Promise<void> }) => {
+  const db = useSQLiteContext();
+  const { syncFresh } = useSync();
+  const { busy, error, attempt } = useAttempt();
+  const [result, setResult] = useState<string | null>(null);
+
+  const run = () =>
+    attempt(async () => {
+      setResult(null);
+      if ((await syncFresh()).includes('garmin')) throw new Error('Couldn’t reach Garmin. Nothing was sent');
+      const sent = await sendSessionsToGarmin(db);
+      if (sent.length > 0) await syncFresh();
+      await reload();
+      setResult(
+        sent.length === 0
+          ? 'Garmin has every session'
+          : `Sent ${sent.length} ${sent.length === 1 ? 'session' : 'sessions'}: ${sent.map(formatDay).join(', ')}`,
+      );
+    });
+
+  return (
+    <>
+      <Button label={busy ? 'Syncing…' : 'Sync with Garmin'} variant="secondary" disabled={busy} onPress={run} />
+      {(error ?? result) && <Text accessibilityLiveRegion="polite">{error ?? result}</Text>}
+    </>
+  );
+};
 
 const GymMasterConnection = () => {
   const { colors } = useTheme();
@@ -480,6 +518,7 @@ const SettingsScreen = () => (
       signInUrl={() => garminSignInUrl}
       capture={findGarminTicket}
       connect={connectGarmin}
+      connectedAction={(reload) => <GarminSync reload={reload} />}
     />
     <Rule />
     <GymMasterConnection />

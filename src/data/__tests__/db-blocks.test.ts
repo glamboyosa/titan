@@ -28,6 +28,7 @@ describe('scheduled blocks', () => {
       DROP TABLE daily_steps;
       DROP TABLE deletions;
       DROP TABLE site_state;
+      DROP TABLE garmin_sent;
       DROP TRIGGER away_deleted;
       DROP TRIGGER set_logs_deleted;
       DROP TRIGGER away_added;

@@ -9,6 +9,13 @@ describe('titanExerciseName', () => {
     expect(titanExerciseName('CALF_RAISE', 'SEATED_CALF_RAISE')).toBe('Calf raise');
   });
 
+  it('reads the names Titan sends back as the Titan exercises sent', () => {
+    expect(titanExerciseName('CORE', 'CABLE_CORE_PRESS')).toBe('Pallof press');
+    expect(titanExerciseName('LEG_CURL', 'LEG_CURL')).toBe('Seated leg curl');
+    expect(titanExerciseName('LATERAL_RAISE', 'BENT_OVER_LATERAL_RAISE')).toBe('Rear delt fly');
+    expect(titanExerciseName('FLYE', 'CABLE_CROSSOVER')).toBe('Cable fly');
+  });
+
   it('keeps a readable Garmin name when nothing matches', () => {
     expect(titanExerciseName('PULL_UP', 'WEIGHTED_PULL_UP')).toBe('Weighted pull up');
     expect(titanExerciseName('CRUNCH', null)).toBe('Crunch');

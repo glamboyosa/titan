@@ -1,3 +1,6 @@
+import { fetch as expoFetch } from 'expo/fetch';
+import { File, Paths } from 'expo-file-system';
+
 import type { DailySteps } from '@/data/types';
 import { addDays } from '@/data/schedule';
 import { connectionStore, SignInExpiredError } from '@/integrations/connection';
@@ -177,6 +180,37 @@ const garminGet = async (path: string) => {
   const response = await request(token);
   if (response.status !== 401) return response;
   return request(await refresh(token));
+};
+
+/**
+ * Uploads an activity file (FIT) to Garmin Connect, as its web uploader does, refreshing once if
+ * the token was revoked before its expiry. Garmin answers before it has processed the file, so the
+ * activity shows up in the activity list a few seconds later. A duplicate (409) counts as done.
+ * React Native can't put raw bytes in a form, so the file goes through the cache folder.
+ */
+export const uploadActivityFile = async (bytes: Uint8Array, fileName: string) => {
+  const file = new File(Paths.cache, fileName);
+  try {
+    await file.write(bytes);
+    const request = (token: GarminToken) => {
+      const form = new FormData();
+      form.append('file', file);
+      return expoFetch(`${apiUrl}/upload-service/upload`, {
+        method: 'POST',
+        headers: { ...appHeaders, Accept: 'application/json', Authorization: `Bearer ${token.accessToken}` },
+        body: form,
+      });
+    };
+    const token = await getToken();
+    let response = await request(token);
+    if (response.status === 401) response = await request(await refresh(token));
+    if (response.status === 409) return;
+    if (!response.ok) throw new Error(`Garmin upload failed with ${response.status}`);
+    const json = (await response.json().catch(() => null)) as { detailedImportResult?: { failures?: unknown[] } } | null;
+    if (json?.detailedImportResult?.failures?.length) throw new Error('Garmin rejected the uploaded session');
+  } finally {
+    if (file.exists) file.delete();
+  }
 };
 
 /** Pulls every activity from the local date of `since` onward. Garmin filters by whole days. */

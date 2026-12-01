@@ -8,7 +8,7 @@ import type { ActivitySource } from '@/integrations/types';
 
 export const databaseName = 'titan.db';
 
-export const schemaVersion = 8;
+export const schemaVersion = 9;
 
 /**
  * Runs once per launch before any screen reads the database (SQLiteProvider `onInit`).
@@ -183,6 +183,11 @@ export const initializeDatabase = async (db: SQLiteDatabase) => {
         CREATE INDEX evidence_date ON evidence (date);
         DELETE FROM sync_state;
       `);
+    }
+    if (row.user_version < 9) {
+      // Days whose session this phone sent to Garmin Connect. Garmin's copy may fall outside the
+      // days later syncs pull, so this keeps it from being sent again.
+      await db.execAsync('CREATE TABLE garmin_sent (date TEXT PRIMARY KEY NOT NULL);');
     }
     await db.execAsync(`PRAGMA user_version = ${schemaVersion}`);
   });
@@ -566,4 +571,28 @@ export const listTitanSetCountsBetween = (db: SQLiteDatabase, from: LocalDate, t
     "SELECT date, COUNT(*) AS count FROM set_logs WHERE source = 'titan' AND date BETWEEN ? AND ? GROUP BY date ORDER BY date DESC",
     from,
     to,
+  );
+
+/**
+ * Days with sets logged in Titan, no strength activity from Garmin and nothing sent to Garmin yet:
+ * sessions done without the watch, which Garmin Connect doesn't have.
+ */
+export const listDaysMissingFromGarmin = async (db: SQLiteDatabase) =>
+  (
+    await db.getAllAsync<{ date: LocalDate }>(
+      `SELECT DISTINCT date FROM set_logs WHERE source = 'titan'
+         AND date NOT IN (SELECT date FROM evidence WHERE source = 'garmin' AND kind = 'strength')
+         AND date NOT IN (SELECT date FROM garmin_sent)
+       ORDER BY date`,
+    )
+  ).map((row) => row.date);
+
+export const markSentToGarmin = (db: SQLiteDatabase, date: LocalDate) =>
+  db.runAsync('INSERT OR IGNORE INTO garmin_sent (date) VALUES (?)', date);
+
+/** A day's Titan sets with when each was ticked off, oldest first. */
+export const listTitanSetTimesOn = (db: SQLiteDatabase, date: LocalDate) =>
+  db.getAllAsync<{ exercise: string; weightKg: number; reps: number; completedAt: string }>(
+    "SELECT exercise, weight_kg AS weightKg, reps, completed_at AS completedAt FROM set_logs WHERE date = ? AND source = 'titan' ORDER BY completed_at",
+    date,
   );

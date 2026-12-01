@@ -334,7 +334,7 @@ describe('initializeDatabase', () => {
     const { db } = openTestDatabase();
     await initializeDatabase(db);
     await setSyncedOn(db, 'gymmaster', '2026-11-29');
-    await db.execAsync('DROP TABLE sync_runs; DROP TABLE daily_steps; DROP TABLE deletions; DROP TABLE site_state; DROP TRIGGER blocks_deleted; DROP TRIGGER away_deleted; DROP TRIGGER set_logs_deleted; DROP TRIGGER blocks_added; DROP TRIGGER away_added; DROP TRIGGER set_logs_added; PRAGMA user_version = 3;');
+    await db.execAsync('DROP TABLE sync_runs; DROP TABLE daily_steps; DROP TABLE deletions; DROP TABLE site_state; DROP TABLE garmin_sent; DROP TRIGGER blocks_deleted; DROP TRIGGER away_deleted; DROP TRIGGER set_logs_deleted; DROP TRIGGER blocks_added; DROP TRIGGER away_added; DROP TRIGGER set_logs_added; PRAGMA user_version = 3;');
 
     await initializeDatabase(db);
 

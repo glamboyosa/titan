@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
+import { fetch as expoFetch } from 'expo/fetch';
+
 import {
   connectGarmin,
   fetchSince,
@@ -8,12 +10,41 @@ import {
   garminKindFor,
   garminStatus,
   normalizeGarminActivity,
+  uploadActivityFile,
 } from '@/integrations/garmin';
 import { deleteItemAsync, getItemAsync, setItemAsync } from '@/integrations/secure-storage';
 import { fakeResponse, mockFetch, secondsFromNow } from '@/integrations/test-utils';
 import { toLocalDateString } from '@/integrations/types';
 
 jest.mock('@/integrations/sync-log', () => ({ logSync: jest.fn() }));
+
+// What the fake cache folder holds, and the order file and network calls happen in.
+const mockCacheFiles = new Map<string, Uint8Array>();
+const mockCalls: string[] = [];
+
+jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
+
+jest.mock('expo-file-system', () => ({
+  Paths: { cache: 'cache' },
+  File: class {
+    name: string;
+    constructor(_folder: string, name: string) {
+      this.name = name;
+    }
+    get exists() {
+      return mockCacheFiles.has(this.name);
+    }
+    async write(bytes: Uint8Array) {
+      await Promise.resolve();
+      mockCacheFiles.set(this.name, bytes);
+      mockCalls.push('write');
+    }
+    delete() {
+      mockCacheFiles.delete(this.name);
+      mockCalls.push('delete');
+    }
+  },
+}));
 
 jest.mock('@/integrations/secure-storage', () => {
   const memory = new Map<string, string>();
@@ -233,5 +264,41 @@ describe('Garmin fetchSteps', () => {
       .mockResolvedValueOnce(fakeResponse({}, { status: 403 }));
 
     expect(await fetchSteps(new Date())).toEqual([{ date: today, steps: 76, goal: 8000 }]);
+  });
+});
+
+/** Garmin's next answer to an upload. */
+const answerUpload = (status: number, body: unknown = {}) =>
+  jest.mocked(expoFetch).mockImplementationOnce(async () => {
+    mockCalls.push(`upload ${status}`);
+    return fakeResponse(body, { status }) as unknown as Awaited<ReturnType<typeof expoFetch>>;
+  });
+
+describe('uploadActivityFile', () => {
+  beforeEach(() => {
+    mockCacheFiles.clear();
+    mockCalls.length = 0;
+    jest.mocked(expoFetch).mockReset();
+  });
+
+  it('writes the file before uploading it and removes it after', async () => {
+    await storeToken(secondsFromNow(86400));
+    answerUpload(202, { detailedImportResult: { successes: [], failures: [] } });
+    await uploadActivityFile(new Uint8Array([1, 2, 3]), 'titan-2026-12-01.fit');
+    expect(mockCalls).toEqual(['write', 'upload 202', 'delete']);
+    expect(mockCacheFiles.size).toBe(0);
+  });
+
+  it('counts a file Garmin already has as done', async () => {
+    await storeToken(secondsFromNow(86400));
+    answerUpload(409);
+    await expect(uploadActivityFile(new Uint8Array([1]), 'titan-2026-12-01.fit')).resolves.toBeUndefined();
+  });
+
+  it('fails when Garmin reports the file as rejected', async () => {
+    await storeToken(secondsFromNow(86400));
+    answerUpload(202, { detailedImportResult: { failures: [{ messages: ['bad file'] }] } });
+    await expect(uploadActivityFile(new Uint8Array([1]), 'titan-2026-12-01.fit')).rejects.toThrow('rejected');
+    expect(mockCacheFiles.size).toBe(0);
   });
 });
