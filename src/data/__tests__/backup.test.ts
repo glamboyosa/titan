@@ -1,5 +1,5 @@
 import { exportBackup, importBackup, mergeBackup, parseBackup } from '@/data/backup';
-import { addAway, deleteAway, deleteSet, initializeDatabase, insertSet, listAway, setRunType, listRuns, listSetsBetween, listSetsOn, replaceGarminSets, schemaVersion, tickRun } from '@/data/db';
+import { addAway, deleteAway, deleteSet, initializeDatabase, insertSet, listAway, listStepsBetween, setRunType, upsertSteps, listRuns, listSetsBetween, listSetsOn, replaceGarminSets, schemaVersion, tickRun } from '@/data/db';
 import { openTestDatabase } from '@/integrations/test-utils';
 
 const seeded = async () => {
@@ -43,6 +43,7 @@ describe('backup', () => {
     expect(parseBackup(JSON.stringify({ app: 'titan', schemaVersion: 4, exportedAt: '2026-11-30T00:00:00Z', tables })).tables).toEqual({
       ...tables,
       deletions: [],
+      daily_steps: [],
     });
   });
 
@@ -167,5 +168,16 @@ describe('mergeBackup', () => {
     // The Pixel then hears back from the iPhone and keeps the trip too.
     await mergeBackup(pixel, await exportBackup(iphone), pixelUpload);
     expect(await listAway(pixel)).toMatchObject([{ note: 'Trip' }]);
+  });
+
+  it('brings the other phone’s steps, for a phone without Garmin connected', async () => {
+    const iphone = await seeded();
+    await upsertSteps(iphone, { date: '2026-11-30', steps: 6400, goal: 8000 });
+    const { db: pixel } = openTestDatabase();
+    await initializeDatabase(pixel);
+
+    await mergeBackup(pixel, await exportBackup(iphone));
+
+    expect(await listStepsBetween(pixel, '2026-11-30', '2026-11-30')).toEqual([{ date: '2026-11-30', steps: 6400, goal: 8000 }]);
   });
 });

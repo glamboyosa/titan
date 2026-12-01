@@ -1,14 +1,14 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { titanBuild } from '@/data/titan-build';
-import type { Away, Block, DailySteps, Evidence, EvidenceKind, LocalDate, LoggedRun, RunType } from '@/data/types';
+import type { Away, Block, DailySteps, DayWalks, Evidence, EvidenceKind, LocalDate, LoggedRun, RunType } from '@/data/types';
 import type { EarlierBest, SetTotal } from '@/data/periods';
 import type { RecapEvidence, SetSource, VolumeSet } from '@/data/volume';
 import type { ActivitySource } from '@/integrations/types';
 
 export const databaseName = 'titan.db';
 
-export const schemaVersion = 7;
+export const schemaVersion = 8;
 
 /**
  * Runs once per launch before any screen reads the database (SQLiteProvider `onInit`).
@@ -158,6 +158,30 @@ export const initializeDatabase = async (db: SQLiteDatabase) => {
           WHERE table_name = 'set_logs' AND entry_key = json_array(NEW.date, NEW.exercise, NEW.set_index, NEW.completed_at);
         END;
         ALTER TABLE site_state ADD COLUMN synced_backup TEXT;
+      `);
+    }
+    if (row.user_version < 8) {
+      // Walks become evidence. SQLite can't change a CHECK, so the table is rebuilt. Clearing
+      // `sync_state` makes the next sync pull full history again, so past walks come in too.
+      await db.execAsync(`
+        CREATE TABLE evidence_next (
+          id INTEGER PRIMARY KEY NOT NULL,
+          date TEXT NOT NULL,
+          source TEXT NOT NULL CHECK (source IN ('log', 'garmin', 'strava', 'gymmaster', 'manual')),
+          kind TEXT NOT NULL CHECK (kind IN ('strength', 'run', 'walk', 'visit')),
+          run_type TEXT CHECK (run_type IN ('long', 'speed', 'easy')),
+          external_id TEXT,
+          duration_min REAL,
+          distance_km REAL,
+          type_picked INTEGER NOT NULL DEFAULT 0,
+          UNIQUE (source, external_id)
+        );
+        INSERT INTO evidence_next (id, date, source, kind, run_type, external_id, duration_min, distance_km, type_picked)
+          SELECT id, date, source, kind, run_type, external_id, duration_min, distance_km, type_picked FROM evidence;
+        DROP TABLE evidence;
+        ALTER TABLE evidence_next RENAME TO evidence;
+        CREATE INDEX evidence_date ON evidence (date);
+        DELETE FROM sync_state;
       `);
     }
     await db.execAsync(`PRAGMA user_version = ${schemaVersion}`);
@@ -518,6 +542,22 @@ export const setSyncedBackup = (db: SQLiteDatabase, backup: string) =>
   db.runAsync(
     'INSERT INTO site_state (id, synced_backup) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET synced_backup = excluded.synced_backup',
     backup,
+  );
+
+/**
+ * Walks per day. Garmin and Strava often report the same walk, so each day counts one source's
+ * walks, Strava's first, as the runs do.
+ */
+export const listWalksBetween = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>
+  db.getAllAsync<DayWalks>(
+    `WITH by_source AS (
+       SELECT date, COUNT(*) AS walks, SUM(COALESCE(duration_min, 0)) AS minutes, SUM(COALESCE(distance_km, 0)) AS km,
+         ROW_NUMBER() OVER (PARTITION BY date ORDER BY CASE source WHEN 'strava' THEN 0 WHEN 'garmin' THEN 1 ELSE 2 END) AS rank
+       FROM evidence WHERE kind = 'walk' AND date BETWEEN ? AND ? GROUP BY date, source
+     )
+     SELECT date, walks, minutes, km FROM by_source WHERE rank = 1 ORDER BY date`,
+    from,
+    to,
   );
 
 /** Sets logged in Titan per day, newest first: where the site looks for the last finished session. */

@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { dayAttendance, proofByDate, sessionDone } from '@/data/attendance';
-import { listAway, listBlocks, listEvidenceKindsBetween, listSetCountsBetween, listSetsBetween, listTitanSetCountsBetween } from '@/data/db';
+import { listAway, listBlocks, listEvidenceKindsBetween, listSetCountsBetween, listSetsBetween, listStepsBetween, listTitanSetCountsBetween } from '@/data/db';
 import { addDays, blockOn, dayPlan, toLocalDate } from '@/data/schedule';
 import type { LocalDate } from '@/data/types';
 import { buildCatalog, totalVolume } from '@/data/volume';
@@ -12,7 +12,7 @@ export type SiteSummary = {
   generatedAt: string;
   timeZone: string;
   latestSession: { id: string; date: LocalDate; name: string; sets: number; volumeKg: number; completedAt: string } | null;
-  days: { date: LocalDate; strength: boolean; run: boolean }[];
+  days: { date: LocalDate; strength: boolean; run: boolean; walk: boolean; steps: number | null }[];
 };
 
 const stripDays = 14;
@@ -30,20 +30,22 @@ const maxNameLength = 80;
 export const buildSiteSummary = async (db: SQLiteDatabase, now: Date, timeZone: string): Promise<SiteSummary> => {
   const today = toLocalDate(now);
   const from = addDays(today, 1 - stripDays);
-  const [blocks, away, setCounts, evidence, titanCounts] = await Promise.all([
+  const [blocks, away, setCounts, evidence, titanCounts, steps] = await Promise.all([
     listBlocks(db),
     listAway(db),
     listSetCountsBetween(db, from, today),
     listEvidenceKindsBetween(db, from, today),
     listTitanSetCountsBetween(db, addDays(today, -sessionLookbackDays), today),
+    listStepsBetween(db, from, today),
   ]);
+  const stepsByDate = new Map(steps.map((day) => [day.date, day.steps]));
   const proof = proofByDate(setCounts, evidence);
 
   const days = Array.from({ length: stripDays }, (_, index) => {
     const date = addDays(from, index);
     const block = blockOn(blocks, date);
     const attendance = dayAttendance(block ? dayPlan(block, date, away) : { kind: 'outside' }, date, today, proof.get(date));
-    return { date, strength: attendance.strength === 'trained', run: attendance.ran };
+    return { date, strength: attendance.strength === 'trained', run: attendance.ran, walk: attendance.walked, steps: stepsByDate.get(date) ?? null };
   });
 
   let latestSession: SiteSummary['latestSession'] = null;

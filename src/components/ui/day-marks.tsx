@@ -10,6 +10,7 @@ type Props = { attendance: DayAttendance; size?: number; inverted?: boolean };
  * - strength: a filled orange square when trained, a filled grey square for a gym visit with
  *   no log, a struck-through hollow square when missed, and a hollow orange square when planned
  * - runs: a green dot beside it
+ * - walks: a blue dot after that
  */
 export const DayMarks = ({ attendance, size = 8, inverted }: Props) => {
   const { colors } = useTheme();
@@ -41,6 +42,7 @@ export const DayMarks = ({ attendance, size = 8, inverted }: Props) => {
     <View style={{ height: size, flexDirection: 'row', gap: 3 }}>
       {strength}
       {attendance.ran && <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: inverted ? colors.paper : colors.run }} />}
+      {attendance.walked && <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: inverted ? colors.paper : colors.walk }} />}
     </View>
   );
 };

@@ -1,5 +1,5 @@
 import { addDays, blockOn, dayPlan } from '@/data/schedule';
-import type { Away, Block, ExerciseTemplate, LocalDate, LoggedRun, RunType } from '@/data/types';
+import type { Away, Block, EvidenceKind, ExerciseTemplate, LocalDate, LoggedRun, RunType } from '@/data/types';
 
 export type ExerciseInfo = Pick<ExerciseTemplate, 'loading' | 'measure' | 'muscleGroup'>;
 
@@ -120,7 +120,7 @@ export const summarizeSession = ({
   };
 };
 
-export type RecapEvidence = { date: LocalDate; source: string; kind: 'strength' | 'run' | 'visit' };
+export type RecapEvidence = { date: LocalDate; source: string; kind: EvidenceKind };
 
 export type Recap = {
   volume: number;

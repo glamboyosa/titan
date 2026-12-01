@@ -23,10 +23,12 @@ import { useTheme } from '@/theme/theme-provider';
 import { border, fonts, minTouch, space } from '@/theme/tokens';
 
 const legendMarks: [string, DayAttendance][] = [
-  ['Planned', { strength: 'planned', ran: false }],
-  ['Done', { strength: 'trained', ran: false }],
-  ['Gym, no log', { strength: 'visited', ran: false }],
-  ['Missed', { strength: 'missed', ran: false }],
+  ['Planned', { strength: 'planned', ran: false, walked: false }],
+  ['Done', { strength: 'trained', ran: false, walked: false }],
+  ['Gym, no log', { strength: 'visited', ran: false, walked: false }],
+  ['Missed', { strength: 'missed', ran: false, walked: false }],
+  ['Run', { strength: 'none', ran: true, walked: false }],
+  ['Walk', { strength: 'none', ran: false, walked: true }],
 ];
 
 const Legend = () => {

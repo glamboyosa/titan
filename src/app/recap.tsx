@@ -278,6 +278,13 @@ const PeriodCard = ({ loaded, period }: { loaded: LoadedRecap; period: Period })
             <RunMinutes minutes={recap.runMinutes} />
           </Section>
 
+          <Section title="Walks" empty={recap.walks.count === 0 ? 'Walks from Garmin and Strava show here.' : undefined}>
+            <Row name="Walks" value={formatCount(recap.walks.count)} />
+            <Row name="Time" value={formatCount(recap.walks.minutes)} unit="min" />
+            {recap.walks.km > 0 && <Row name="Distance" value={formatWeight(recap.walks.km)} unit="km" />}
+            <Rule />
+          </Section>
+
           <Section title="Steps" empty={recap.steps.days === 0 ? 'Daily steps from Garmin show here.' : undefined}>
             <Row name="Daily average" detail={`${recap.steps.days} ${recap.steps.days === 1 ? 'day' : 'days'} recorded`} value={formatCount(recap.steps.total / recap.steps.days)} />
             <Row name="Total" value={formatCount(recap.steps.total)} />

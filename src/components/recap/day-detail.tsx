@@ -62,6 +62,7 @@ export const DayDetail = ({ date, today, blocks, away, sets, evidence, setsOnly 
             {[
               statusWords[attendance.strength],
               attendance.ran && 'ran',
+              attendance.walked && 'walked',
               plan.kind === 'session' && `${plan.session.title} planned`,
               plan.kind === 'away' && 'away',
               plan.kind === 'rest' && 'rest day',

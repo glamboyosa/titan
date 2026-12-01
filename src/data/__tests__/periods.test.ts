@@ -25,6 +25,7 @@ const recap = (period: Period, overrides: Partial<Parameters<typeof buildPeriodR
     evidence: [],
     runs: [],
     steps: [],
+    walks: [],
     blocks: [titanBuild],
     away: [],
     ...overrides,
@@ -206,5 +207,19 @@ describe('steps in a period recap', () => {
       ],
     });
     expect(result.steps).toEqual({ total: 14000, days: 2 });
+  });
+});
+
+describe('walks in a period recap', () => {
+  it('adds up each day’s walks', () => {
+    const week = periodContaining('week', '2026-11-30');
+    expect(
+      recap(week, {
+        walks: [
+          { date: '2026-11-30', walks: 2, minutes: 50, km: 4 },
+          { date: '2026-12-02', walks: 1, minutes: 20, km: 1.5 },
+        ],
+      }).walks,
+    ).toEqual({ count: 3, minutes: 70, km: 5.5 });
   });
 });

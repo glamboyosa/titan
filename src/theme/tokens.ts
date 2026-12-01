@@ -13,6 +13,7 @@ export const colors = {
     muted: '#5a5e65', // oklch(0.48 0.012 260)
     rule: '#cdcac5', // oklch(0.84 0.008 85)
     run: '#007c59', // oklch(0.52 0.11 165)
+    walk: '#286cab', // oklch(0.52 0.12 250)
     accent: '#ea5400', // oklch(0.64 0.2 42)
     onAccent: '#13161c',
   },
@@ -23,6 +24,7 @@ export const colors = {
     muted: '#9b9fa5', // oklch(0.7 0.01 260)
     rule: '#33353a', // oklch(0.33 0.008 260)
     run: '#4dbc92', // oklch(0.72 0.12 165)
+    walk: '#6da9e7', // oklch(0.72 0.11 250)
     accent: '#f6722b', // oklch(0.7 0.18 45)
     onAccent: '#0c0d10',
   },

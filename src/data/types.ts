@@ -55,7 +55,7 @@ export type Away = { id: number; startDate: LocalDate; endDate: LocalDate; note:
 
 export type EvidenceSource = 'log' | 'garmin' | 'strava' | 'gymmaster' | 'manual';
 
-export type EvidenceKind = 'strength' | 'run' | 'visit';
+export type EvidenceKind = 'strength' | 'run' | 'walk' | 'visit';
 
 /** One piece of proof that a day was trained, as stored in the `evidence` table. */
 export type Evidence = {
@@ -70,6 +70,9 @@ export type Evidence = {
 
 /** One day's run for this week's card: sources that report the same day merge into one. */
 export type LoggedRun = { date: LocalDate; runType: RunType | null; durationMin: number | null };
+
+/** A day's walks from one source, added up. */
+export type DayWalks = { date: LocalDate; walks: number; minutes: number; km: number };
 
 /** A day's step total from Garmin's daily summary, with the goal Garmin set for that day. */
 export type DailySteps = { date: LocalDate; steps: number; goal: number | null };

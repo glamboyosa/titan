@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { getSyncedOn, getSyncRun, initializeDatabase, listRuns, listStepsBetween, schemaVersion, setRunType, setSyncedOn, tickRun, upsertEvidence } from '@/data/db';
+import { getSyncedOn, getSyncRun, initializeDatabase, listRuns, listStepsBetween, listWalksBetween, schemaVersion, setRunType, setSyncedOn, tickRun, upsertEvidence } from '@/data/db';
 import * as garmin from '@/integrations/garmin';
 import * as gymmaster from '@/integrations/gymmaster';
 import * as strava from '@/integrations/strava';
@@ -33,7 +33,7 @@ const connect = ({ garminOn = false, stravaOn = false, gymmasterOn = false }) =>
 };
 
 describe('toEvidence', () => {
-  it('maps runs, strength and visits, and drops other activities', () => {
+  it('maps runs, strength, walks and visits, and drops other activities', () => {
     expect(toEvidence(run('1', '2026-11-27T07:30:00', 40, 7), [])).toEqual({
       date: '2026-11-27',
       source: 'strava',
@@ -47,7 +47,9 @@ describe('toEvidence', () => {
       .toMatchObject({ kind: 'strength', runType: null });
     expect(toEvidence({ source: 'gymmaster', externalId: 'v', startedAt: '2026-11-27T17:55:00', kind: 'visit' }, []))
       .toMatchObject({ kind: 'visit', durationMin: null, distanceKm: null });
-    expect(toEvidence({ source: 'strava', externalId: '3', startedAt: '2026-11-27T12:00:00', kind: 'walk' }, [])).toBeNull();
+    expect(toEvidence({ source: 'garmin', externalId: '3', startedAt: '2026-11-27T12:00:00', kind: 'walk', durationMin: 45, distanceKm: 3.8 }, []))
+      .toMatchObject({ kind: 'walk', runType: null, durationMin: 45, distanceKm: 3.8 });
+    expect(toEvidence({ source: 'strava', externalId: '4', startedAt: '2026-11-27T12:00:00', kind: 'ride' }, [])).toBeNull();
   });
 });
 
@@ -284,7 +286,7 @@ describe('syncActivities', () => {
     connect({ stravaOn: true });
     jest.mocked(strava.fetchSince).mockResolvedValue([
       run('1', '2026-11-30T07:00:00', 40, 7),
-      { source: 'strava', externalId: '2', startedAt: '2026-11-29T12:00:00', kind: 'walk', durationMin: 30 },
+      { source: 'strava', externalId: '2', startedAt: '2026-11-29T12:00:00', kind: 'ride', durationMin: 30 },
     ]);
 
     await syncActivities(db, now);
@@ -362,5 +364,21 @@ describe('upsertEvidence', () => {
 
     expect(await upsertEvidence(db, evidence)).toMatchObject({ changes: 0 });
     expect(await upsertEvidence(db, { ...evidence, durationMin: 31 })).toMatchObject({ changes: 1 });
+  });
+});
+
+describe('listWalksBetween', () => {
+  it('counts a walk that Garmin and Strava both reported once, from Strava', async () => {
+    const { db } = openTestDatabase();
+    await initializeDatabase(db);
+    const walk = { date: '2026-11-29', kind: 'walk', runType: null, durationMin: 40, distanceKm: 3.2 } as const;
+    await upsertEvidence(db, { ...walk, source: 'strava', externalId: 's1' });
+    await upsertEvidence(db, { ...walk, source: 'garmin', externalId: 'g1', durationMin: 41 });
+    await upsertEvidence(db, { ...walk, source: 'garmin', externalId: 'g2', date: '2026-11-30', durationMin: 15, distanceKm: 1 });
+
+    expect(await listWalksBetween(db, '2026-11-29', '2026-11-30')).toEqual([
+      { date: '2026-11-29', walks: 1, minutes: 40, km: 3.2 },
+      { date: '2026-11-30', walks: 1, minutes: 15, km: 1 },
+    ]);
   });
 });

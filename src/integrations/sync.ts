@@ -37,8 +37,9 @@ export const historyStart = new Date(2015, 0, 1);
 const stepsHistoryDays = 365;
 const paceHistorySize = 20;
 
-// Walks, rides and other activities are not training evidence.
-const evidenceKinds: Partial<Record<ActivityKind, EvidenceKind>> = { run: 'run', strength: 'strength', visit: 'visit' };
+// Walks are kept for the day's marks and recap but never count as training. Rides and other
+// activities are left out.
+const evidenceKinds: Partial<Record<ActivityKind, EvidenceKind>> = { run: 'run', strength: 'strength', walk: 'walk', visit: 'visit' };
 
 /** Turns one synced activity into an evidence row, classifying runs, or null if it isn't evidence. */
 export const toEvidence = (activity: ExternalActivity, recentPaces: number[]): Evidence | null => {

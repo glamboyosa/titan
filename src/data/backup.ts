@@ -3,10 +3,11 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { schemaVersion } from '@/data/db';
 
 /**
- * The tables that hold the user's training history, plus the markers of deleted rows. Sync
- * bookkeeping and credentials are left out: a backup moves history between devices, never logins.
+ * The tables that hold the user's training history and daily steps, plus the markers of deleted
+ * rows. Sync bookkeeping and credentials are left out: a backup moves history between devices,
+ * never logins. Steps travel too, so a phone without Garmin connected still shows them.
  */
-const tables = ['blocks', 'away', 'set_logs', 'evidence', 'deletions'] as const;
+const tables = ['blocks', 'away', 'set_logs', 'evidence', 'daily_steps', 'deletions'] as const;
 
 type Table = (typeof tables)[number];
 
@@ -46,6 +47,8 @@ export const parseBackup = (text: string): Backup => {
   if (typeof data !== 'object' || data === null) throw new Error('Export has no tables');
   // Exports from before database version 6 have no deletion markers.
   if (version < 6) data.deletions ??= [];
+  // Steps joined the export in database version 8.
+  if (version < 8) data.daily_steps ??= [];
   for (const table of tables) {
     const rows = data[table];
     if (!Array.isArray(rows) || !rows.every(isRow)) throw new Error(`Export table ${table} is malformed`);
@@ -77,6 +80,7 @@ const sameEntry: Record<Table, string[]> = {
   away: ['start_date', 'end_date', 'note'],
   set_logs: ['date', 'exercise', 'set_index', 'completed_at'],
   evidence: ['source', 'external_id'],
+  daily_steps: ['date'],
   deletions: ['table_name', 'entry_key'],
 };
 

@@ -10,6 +10,7 @@ describe('dayAttendance', () => {
     expect(dayAttendance(plan('2026-11-27'), '2026-11-27', today, { setCount: 6, evidence: [] })).toEqual({
       strength: 'trained',
       ran: false,
+      walked: false,
     });
   });
 
@@ -39,21 +40,30 @@ describe('dayAttendance', () => {
     expect(dayAttendance(plan('2026-11-25'), '2026-11-25', today, { setCount: 0, evidence: ['run'] })).toEqual({
       strength: 'none',
       ran: true,
+      walked: false,
+    });
+  });
+
+  it('marks a walk without counting it as training', () => {
+    expect(dayAttendance(plan('2026-11-27'), '2026-11-27', today, { setCount: 0, evidence: ['walk'] })).toEqual({
+      strength: 'missed',
+      ran: false,
+      walked: true,
     });
   });
 });
 
 describe('attendanceWords', () => {
   it('describes what happened for a screen reader, and says nothing for plain days', () => {
-    expect(attendanceWords({ strength: 'visited', ran: true })).toBe('gym visit, nothing logged, ran');
-    expect(attendanceWords({ strength: 'missed', ran: false })).toBe('missed');
-    expect(attendanceWords({ strength: 'planned', ran: false })).toBe('');
+    expect(attendanceWords({ strength: 'visited', ran: true, walked: true })).toBe('gym visit, nothing logged, ran, walked');
+    expect(attendanceWords({ strength: 'missed', ran: false, walked: false })).toBe('missed');
+    expect(attendanceWords({ strength: 'planned', ran: false, walked: false })).toBe('');
   });
 });
 
 describe('pendingAttendance', () => {
   it('shows a past session day as planned, never missed, until its proof loads', () => {
-    expect(pendingAttendance(plan('2026-11-23'))).toEqual({ strength: 'planned', ran: false });
+    expect(pendingAttendance(plan('2026-11-23'))).toEqual({ strength: 'planned', ran: false, walked: false });
   });
 });
 

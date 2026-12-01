@@ -1,4 +1,4 @@
-import { initializeDatabase, insertSet, replaceGarminSets, upsertEvidence } from '@/data/db';
+import { initializeDatabase, insertSet, replaceGarminSets, upsertEvidence, upsertSteps } from '@/data/db';
 import { plannedSets } from '@/data/progression';
 import { dayPlan } from '@/data/schedule';
 import { buildSiteSummary } from '@/data/site-summary';
@@ -57,8 +57,8 @@ describe('buildSiteSummary', () => {
     expect(summary.latestSession!.volumeKg).toBeGreaterThan(sets * 200);
     expect(summary.latestSession?.completedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     expect(summary.days).toHaveLength(14);
-    expect(summary.days.at(-1)).toEqual({ date: '2026-12-01', strength: false, run: false });
-    expect(summary.days.at(-2)).toEqual({ date: '2026-11-30', strength: true, run: false });
+    expect(summary.days.at(-1)).toEqual({ date: '2026-12-01', strength: false, run: false, walk: false, steps: null });
+    expect(summary.days.at(-2)).toEqual({ date: '2026-11-30', strength: true, run: false, walk: false, steps: null });
   });
 
   it('keeps the last finished session while a newer one is still in progress', async () => {
@@ -70,7 +70,7 @@ describe('buildSiteSummary', () => {
     const summary = await buildSiteSummary(db, now, 'Europe/London');
 
     expect(summary.latestSession).toMatchObject({ date: '2026-11-27', name: 'Chest + Arms + Delts' });
-    expect(summary.days.at(-1)).toEqual({ date: '2026-12-01', strength: true, run: false });
+    expect(summary.days.at(-1)).toEqual({ date: '2026-12-01', strength: true, run: false, walk: false, steps: null });
   });
 
   it('never counts a plan or a gym check-in alone as strength training', async () => {
@@ -96,5 +96,15 @@ describe('buildSiteSummary', () => {
     expect(summary.days.filter((day) => day.run).map((day) => day.date)).toEqual(['2026-11-28']);
     // Titan's completion rule counts only sets logged in Titan.
     expect(summary.latestSession).toBeNull();
+  });
+
+  it('marks walks and carries each day’s steps without counting either as training', async () => {
+    const db = await fresh();
+    await upsertEvidence(db, evidence({ date: '2026-11-29', kind: 'walk', externalId: 'w1' }));
+    await upsertSteps(db, { date: '2026-11-29', steps: 10432, goal: 8000 });
+
+    const day = (await buildSiteSummary(db, now, 'Europe/London')).days.find((entry) => entry.date === '2026-11-29');
+
+    expect(day).toEqual({ date: '2026-11-29', strength: false, run: false, walk: true, steps: 10432 });
   });
 });

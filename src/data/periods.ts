@@ -1,5 +1,5 @@
 import { addDays, blockOn, dayOfMonth, dayPlan, daysBetween, startOfWeek, weekdayOf } from '@/data/schedule';
-import type { Away, Block, DailySteps, LocalDate, LoggedRun, RunType } from '@/data/types';
+import type { Away, Block, DailySteps, DayWalks, EvidenceKind, LocalDate, LoggedRun, RunType } from '@/data/types';
 import { buildCatalog, setVolume, type Catalog, type SetSource } from '@/data/volume';
 
 export type PeriodKind = 'day' | 'week' | 'month' | 'year';
@@ -68,7 +68,7 @@ export type SetTotal = {
 /** An exercise's best Titan set before a date, from `listTitanBestsBefore`. */
 export type EarlierBest = { exercise: string; heaviestKg: number; bestE1rm: number };
 
-export type PeriodEvidence = { date: LocalDate; kind: 'strength' | 'run' | 'visit' };
+export type PeriodEvidence = { date: LocalDate; kind: EvidenceKind };
 
 export type PeriodPr = { exercise: string; heaviestKg: number | null; e1rm: number | null };
 
@@ -88,6 +88,7 @@ export type PeriodRecap = {
   runMinutes: Record<RunType | 'untyped', number>;
   /** Steps over the days Garmin recorded any; `days` is how many, for the daily average. */
   steps: { total: number; days: number };
+  walks: { count: number; minutes: number; km: number };
   topExercises: { exercise: string; volume: number; sets: number }[];
   /** Volume by day in a week, by week in a month, by month in a year; empty for a day. */
   bars: Bar[];
@@ -180,6 +181,7 @@ export const buildPeriodRecap = ({
   evidence,
   runs,
   steps,
+  walks,
   blocks,
   away,
 }: {
@@ -190,6 +192,7 @@ export const buildPeriodRecap = ({
   evidence: PeriodEvidence[];
   runs: LoggedRun[];
   steps: DailySteps[];
+  walks: DayWalks[];
   blocks: Block[];
   away: Away[];
 }): PeriodRecap => {
@@ -234,6 +237,11 @@ export const buildPeriodRecap = ({
     runs: runs.length,
     runMinutes,
     steps: { total: steps.reduce((sum, day) => sum + day.steps, 0), days: steps.length },
+    walks: {
+      count: walks.reduce((sum, day) => sum + day.walks, 0),
+      minutes: walks.reduce((sum, day) => sum + day.minutes, 0),
+      km: walks.reduce((sum, day) => sum + day.km, 0),
+    },
     topExercises: [...byExercise]
       .map(([exercise, entry]) => ({ exercise, ...entry }))
       .sort((a, b) => b.volume - a.volume || b.sets - a.sets)

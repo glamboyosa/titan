@@ -1,11 +1,11 @@
 import type { Evidence, EvidenceSource } from '@/data/types';
 
-const kindNames: Record<Evidence['kind'], string> = { strength: 'Strength', run: 'Run', visit: 'Gym' };
+const kindNames: Record<Evidence['kind'], string> = { strength: 'Strength', run: 'Run', walk: 'Walk', visit: 'Gym' };
 
 // Garmin, Strava and GymMaster often report the same activity, so each kind shows one source's
 // rows: the first source here that has any.
 const sourceOrder: EvidenceSource[] = ['strava', 'garmin', 'gymmaster', 'log', 'manual'];
-const kindOrder: Evidence['kind'][] = ['strength', 'run', 'visit'];
+const kindOrder: Evidence['kind'][] = ['strength', 'run', 'walk', 'visit'];
 
 export type Activity = { kind: Evidence['kind']; label: string; value: string; unit?: string };
 

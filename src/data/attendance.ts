@@ -12,7 +12,7 @@ import type { EvidenceKind, LocalDate } from '@/data/types';
  */
 export type StrengthStatus = 'trained' | 'visited' | 'missed' | 'planned' | 'none';
 
-export type DayAttendance = { strength: StrengthStatus; ran: boolean };
+export type DayAttendance = { strength: StrengthStatus; ran: boolean; walked: boolean };
 
 export type DayProof = { setCount: number; evidence: EvidenceKind[] };
 
@@ -20,11 +20,12 @@ const noProof: DayProof = { setCount: 0, evidence: [] };
 
 export const dayAttendance = (plan: DayPlan, date: LocalDate, today: LocalDate, proof: DayProof = noProof): DayAttendance => {
   const ran = proof.evidence.includes('run');
-  // Training on a rest or away day still counts; it just wasn't asked for.
-  if (proof.setCount > 0 || proof.evidence.includes('strength')) return { strength: 'trained', ran };
-  if (proof.evidence.includes('visit')) return { strength: 'visited', ran };
-  if (plan.kind !== 'session') return { strength: 'none', ran };
-  return { strength: date < today ? 'missed' : 'planned', ran };
+  const walked = proof.evidence.includes('walk');
+  // Training on a rest or away day still counts; it just wasn't asked for. A walk never does.
+  if (proof.setCount > 0 || proof.evidence.includes('strength')) return { strength: 'trained', ran, walked };
+  if (proof.evidence.includes('visit')) return { strength: 'visited', ran, walked };
+  if (plan.kind !== 'session') return { strength: 'none', ran, walked };
+  return { strength: date < today ? 'missed' : 'planned', ran, walked };
 };
 
 /**
@@ -42,6 +43,7 @@ export const sessionDone = (plan: DayPlan, titanSets: number) => {
 export const pendingAttendance = (plan: DayPlan): DayAttendance => ({
   strength: plan.kind === 'session' ? 'planned' : 'none',
   ran: false,
+  walked: false,
 });
 
 const strengthWords: Record<StrengthStatus, string | null> = {
@@ -54,7 +56,7 @@ const strengthWords: Record<StrengthStatus, string | null> = {
 
 /** The words a screen reader adds to a day's label for what happened, if anything. */
 export const attendanceWords = (attendance: DayAttendance) =>
-  [strengthWords[attendance.strength], attendance.ran && 'ran'].filter(Boolean).join(', ');
+  [strengthWords[attendance.strength], attendance.ran && 'ran', attendance.walked && 'walked'].filter(Boolean).join(', ');
 
 /**
  * A week is on plan once every planned session day has been matched by a trained day, as the
