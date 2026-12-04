@@ -2,8 +2,8 @@ import type { ExerciseTemplate, Phase } from '@/data/types';
 
 export type LoggedSet = { weightKg: number; reps: number };
 
-/** The smallest jump at the user's gym: dumbbells, plates and stacks all go up in 5 kg. */
-export const weightStepKg = 5;
+/** The smallest jump at the user's gym: dumbbells, plates and stacks all go up in 2.5 kg. */
+export const weightStepKg = 2.5;
 
 /** Holds progress in 5-second steps, reps one at a time. */
 export const repStep = (exercise: ExerciseTemplate) => (exercise.measure === 'seconds' ? 5 : 1);
