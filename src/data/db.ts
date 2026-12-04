@@ -613,7 +613,7 @@ export const listWalksBetween = (db: SQLiteDatabase, from: LocalDate, to: LocalD
     to,
   );
 
-/** Sets logged in Titan per day, newest first: where the site looks for the last finished session. */
+/** Sets logged in Titan per day, newest first: where the site looks for the last session. */
 export const listTitanSetCountsBetween = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>
   db.getAllAsync<{ date: LocalDate; count: number }>(
     "SELECT date, COUNT(*) AS count FROM set_logs WHERE source = 'titan' AND date BETWEEN ? AND ? GROUP BY date ORDER BY date DESC",
