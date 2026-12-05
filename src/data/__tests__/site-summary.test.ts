@@ -40,7 +40,7 @@ const logSession = async (db: Awaited<ReturnType<typeof fresh>>, date: LocalDate
 };
 
 describe('buildSiteSummary', () => {
-  it('summarizes the last finished session with the plan’s name and the block’s volume rules', async () => {
+  it('summarizes the last session with the plan’s name and the block’s volume rules', async () => {
     const db = await fresh();
     // Monday 30 Nov is Chest + Triceps in the built-in block.
     const sets = await logSession(db, '2026-11-30');
@@ -61,15 +61,15 @@ describe('buildSiteSummary', () => {
     expect(summary.days.at(-2)).toEqual({ date: '2026-11-30', strength: true, run: false, walk: false, steps: null });
   });
 
-  it('keeps the last finished session while a newer one is still in progress', async () => {
+  it('shows the newest session even when some planned sets were skipped', async () => {
     const db = await fresh();
     await logSession(db, '2026-11-27');
-    // Tuesday 1 Dec, part way through Lower + Core.
+    // Tuesday 1 Dec, Lower + Core with only two sets logged.
     await logSession(db, '2026-12-01', 2);
 
     const summary = await buildSiteSummary(db, now, 'Europe/London');
 
-    expect(summary.latestSession).toMatchObject({ date: '2026-11-27', name: 'Chest + Arms + Delts' });
+    expect(summary.latestSession).toMatchObject({ date: '2026-12-01', name: 'Lower + Core', sets: 2 });
     expect(summary.days.at(-1)).toEqual({ date: '2026-12-01', strength: true, run: false, walk: false, steps: null });
   });
 

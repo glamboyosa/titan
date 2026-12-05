@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { dayAttendance, proofByDate, sessionDone } from '@/data/attendance';
+import { dayAttendance, proofByDate } from '@/data/attendance';
 import { listAway, listBlocks, listEvidenceKindsBetween, listSetCountsBetween, listSetsBetween, listStepsBetween, listTitanSetCountsBetween } from '@/data/db';
 import { addDays, blockOn, dayPlan, toLocalDate } from '@/data/schedule';
 import type { LocalDate } from '@/data/types';
@@ -16,7 +16,7 @@ export type SiteSummary = {
 };
 
 const stripDays = 14;
-// How far back to look for the last finished session.
+// How far back to look for the last session.
 const sessionLookbackDays = 90;
 // GBS refuses longer names; block titles are typed by the user.
 const maxNameLength = 80;
@@ -24,8 +24,8 @@ const maxNameLength = 80;
 /**
  * Builds the homepage summary from the history on this phone. A day counts as strength training by
  * the same rule as Today and the recap: logged sets or a recorded strength session, never a plan or
- * a gym check-in alone. The latest session is the last one finished by Titan's rule (`sessionDone`:
- * every planned set logged in Titan), so a session in progress or left half done isn't shown.
+ * a gym check-in alone. The latest session is the last planned session day with sets logged in
+ * Titan, even when some planned sets were skipped: a watch's strength session alone doesn't count.
  */
 export const buildSiteSummary = async (db: SQLiteDatabase, now: Date, timeZone: string): Promise<SiteSummary> => {
   const today = toLocalDate(now);
@@ -49,10 +49,10 @@ export const buildSiteSummary = async (db: SQLiteDatabase, now: Date, timeZone: 
   });
 
   let latestSession: SiteSummary['latestSession'] = null;
-  for (const { date, count } of titanCounts) {
+  for (const { date } of titanCounts) {
     const block = blockOn(blocks, date);
     const plan = block ? dayPlan(block, date, away) : null;
-    if (!plan || plan.kind !== 'session' || !sessionDone(plan, count)) continue;
+    if (!plan || plan.kind !== 'session') continue;
     const sets = (await listSetsBetween(db, date, date)).filter((set) => set.source === 'titan');
     latestSession = {
       id: `titan-${date}`,
