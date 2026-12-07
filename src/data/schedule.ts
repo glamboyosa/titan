@@ -30,7 +30,7 @@ export const weekdayOf = (date: LocalDate): Weekday => {
 /** Monday of the week containing `date`. */
 export const startOfWeek = (date: LocalDate) => addDays(date, 1 - weekdayOf(date));
 
-const weekdayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+export const weekdayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export const dayOfMonth = (date: LocalDate) => Number(date.slice(8, 10));

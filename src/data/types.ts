@@ -78,3 +78,6 @@ export type DayWalks = { date: LocalDate; walks: number; minutes: number; km: nu
 
 /** A day's step total from Garmin's daily summary, with the goal Garmin set for that day. */
 export type DailySteps = { date: LocalDate; steps: number; goal: number | null };
+
+/** A day's strength sessions or runs from one source, added up. `longestKm` is its longest single activity. */
+export type DayActivityTotal = { date: LocalDate; kind: 'strength' | 'run'; minutes: number; km: number; longestKm: number };
