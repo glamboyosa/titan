@@ -1,8 +1,11 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
+import Storage from 'expo-sqlite/kv-store';
 
 import { exportBackup, mergeBackup, parseBackup, rowText, type Backup } from '@/data/backup';
 import { getSiteState, setPublishedSummary, setSyncedBackup } from '@/data/db';
+import { toLocalDate } from '@/data/schedule';
 import { buildSiteSummary } from '@/data/site-summary';
+import { loadWrapped, toSiteWrapped } from '@/data/wrapped';
 import { deleteItemAsync, getItemAsync, setItemAsync } from '@/integrations/secure-storage';
 import { logSync } from '@/integrations/sync-log';
 
@@ -115,9 +118,25 @@ const publishSummary = async (db: SQLiteDatabase, token: string, now: Date) => {
   await setPublishedSummary(db, content);
 };
 
+// The last Wrapped the website accepted, without its timestamp. Kept outside the database so
+// adding it didn't change the schema the phones share their history under.
+const publishedWrappedKey = 'site.published-wrapped';
+
+/** Publishes this year's Wrapped for the website's year-in-review page, when it has changed. */
+const publishWrapped = async (db: SQLiteDatabase, token: string, now: Date) => {
+  const today = toLocalDate(now);
+  const wrapped = toSiteWrapped(await loadWrapped(db, today.slice(0, 4), today), now);
+  const content = JSON.stringify({ ...wrapped, generatedAt: undefined });
+  if (content === (await Storage.getItemAsync(publishedWrappedKey))) return;
+  const published = await request(token, '/api/titan/wrapped', { method: 'PUT', body: JSON.stringify(wrapped) });
+  logSync('site', `wrapped upload ${published.status}`);
+  if (!published.ok) throw new Error(`Wrapped upload failed with ${published.status}`);
+  await Storage.setItemAsync(publishedWrappedKey, content);
+};
+
 /**
- * Shares the history between phones, then publishes the homepage summary. The summary goes out
- * even when sharing fails, so the homepage stays current. Returns whether the history on this
+ * Shares the history between phones, then publishes this year's Wrapped and the homepage summary.
+ * Both go out even when sharing fails, so the website stays current. Returns whether the history on this
  * phone changed, or null when no token is set.
  */
 export const syncWithSite = async (db: SQLiteDatabase, now = new Date()) => {
@@ -131,6 +150,11 @@ export const syncWithSite = async (db: SQLiteDatabase, now = new Date()) => {
   } catch (error) {
     sharingError = error;
   }
+  // The Wrapped page is extra: a failed upload is logged and retried next sync, never reported as a
+  // failed sync, so a merged history still reloads the screens.
+  await publishWrapped(db, token, now).catch((error: unknown) =>
+    logSync('site', `wrapped upload skipped: ${error instanceof Error ? error.message : String(error)}`),
+  );
   await publishSummary(db, token, now);
   if (sharingError) throw sharingError;
   return changed;
