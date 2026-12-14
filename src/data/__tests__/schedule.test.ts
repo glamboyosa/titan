@@ -1,4 +1,4 @@
-import { addDays, blockOn, currentBlock, daysBetween, dayPlan, formatDay, formatRange, nextBlock, sessionsBetween, startOfWeek, toLocalDate, weekdayOf } from '@/data/schedule';
+import { addDays, blockOn, currentBlock, daysBetween, dayPlan, formatDay, formatRange, nextBlock, sessionsBetween, shiftSession, shiftTargets, startOfWeek, toLocalDate, weekdayOf } from '@/data/schedule';
 import { titanBuild } from '@/data/titan-build';
 import type { Away, Block } from '@/data/types';
 
@@ -140,5 +140,85 @@ describe('blocks by date', () => {
 
   it('frames today with the next block when none has started', () => {
     expect(currentBlock([next], '2026-11-30')).toBe(next);
+  });
+});
+
+// Week 3 of Titan Build: Mon 30 Nov, Tue 1, Thu 3 and Fri 4 Dec have sessions; Wed 2 and Sat 5 are free.
+const titles = (block: Block, away = noAway) =>
+  ['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05'].map((date) => {
+    const plan = dayPlan(block, date, away);
+    return plan.kind === 'session' ? plan.session.title : plan.kind;
+  });
+
+describe('shifting sessions', () => {
+  const none = new Set<string>();
+  const shifted = (block: Block, from: string, to: string, away = noAway, logged = none) => {
+    const moves = shiftSession(block, away, from, to, logged);
+    if (!moves) throw new Error('expected the shift to fit');
+    return { ...block, moves };
+  };
+  const [mon, tue, , thu, fri] = titles(titanBuild);
+
+  it('pushes the next sessions along until one lands on a free day', () => {
+    const block = shifted(titanBuild, '2026-11-30', '2026-12-01');
+    expect(titles(block)).toEqual(['rest', mon, tue, thu, fri, 'rest']);
+    expect(dayPlan(block, '2026-11-30', noAway)).toMatchObject({ kind: 'rest', movedTo: '2026-12-01' });
+    expect(dayPlan(block, '2026-12-01', noAway)).toMatchObject({ kind: 'session', movedFrom: '2026-11-30' });
+  });
+
+  it('moves a session onto a free day without touching the others', () => {
+    expect(titles(shifted(titanBuild, '2026-12-03', '2026-12-02'))).toEqual([mon, tue, thu, 'rest', fri, 'rest']);
+  });
+
+  it('pushes into Saturday but never Sunday', () => {
+    expect(titles(shifted(titanBuild, '2026-12-03', '2026-12-04'))).toEqual([mon, tue, 'rest', 'rest', thu, fri]);
+    const full = shifted(titanBuild, '2026-12-03', '2026-12-04');
+    expect(shiftSession(full, noAway, '2026-12-01', '2026-12-04', none)).toBeNull();
+  });
+
+  it('shifts a moved session again, and moving it home clears the move', () => {
+    const once = shifted(titanBuild, '2026-11-30', '2026-12-01');
+    const twice = shifted(once, '2026-12-01', '2026-12-02');
+    expect(titles(twice)).toEqual(['rest', 'rest', mon, tue, thu, fri]);
+    expect(shiftSession(once, noAway, '2026-12-01', '2026-11-30', none)).toEqual([{ from: '2026-12-01', to: '2026-12-02' }]);
+  });
+
+  it('skips away days while pushing', () => {
+    const away: Away[] = [{ id: 1, startDate: '2026-12-02', endDate: '2026-12-02', note: '' }];
+    expect(titles(shifted(titanBuild, '2026-11-30', '2026-12-01', away), away)).toEqual(['rest', mon, 'away', tue, thu, fri]);
+  });
+
+  it('never targets an away day', () => {
+    const away: Away[] = [{ id: 1, startDate: '2026-12-02', endDate: '2026-12-02', note: '' }];
+    expect(shiftSession(titanBuild, away, '2026-11-30', '2026-12-02', none)).toBeNull();
+    expect(shiftTargets(titanBuild, away, '2026-11-30', '2026-11-30', none)).not.toContain('2026-12-02');
+  });
+
+  it('keeps a move onto a day that was later marked away', () => {
+    const away: Away[] = [{ id: 1, startDate: '2026-12-02', endDate: '2026-12-02', note: '' }];
+    const block = shifted(shifted(titanBuild, '2026-11-30', '2026-12-02'), '2026-12-04', '2026-12-05', away);
+    expect(block.moves).toContainEqual({ from: '2026-11-30', to: '2026-12-02' });
+    expect(dayPlan(block, '2026-11-30', away).kind).toBe('rest');
+  });
+
+  it('never moves a session off a day with logged sets', () => {
+    expect(shiftSession(titanBuild, noAway, '2026-11-30', '2026-12-01', new Set(['2026-11-30']))).toBeNull();
+    expect(shiftSession(titanBuild, noAway, '2026-11-30', '2026-12-01', new Set(['2026-12-01']))).toBeNull();
+  });
+
+  it('keeps moves from other weeks', () => {
+    const earlier = shifted(titanBuild, '2026-11-23', '2026-11-25');
+    expect(shifted(earlier, '2026-11-30', '2026-12-01').moves).toContainEqual({ from: '2026-11-23', to: '2026-11-25' });
+  });
+
+  it('offers days from today to Saturday that fit', () => {
+    expect(shiftTargets(titanBuild, noAway, '2026-11-30', '2026-12-01', none)).toEqual([
+      '2026-12-01',
+      '2026-12-02',
+      '2026-12-03',
+      '2026-12-04',
+      '2026-12-05',
+    ]);
+    expect(shiftTargets(titanBuild, noAway, '2026-12-02', '2026-11-30', none)).toEqual([]);
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { addBlock, deleteBlock, initializeDatabase, listBlocks } from '@/data/db';
+import { addBlock, deleteBlock, initializeDatabase, listBlocks, saveMoves } from '@/data/db';
 import { titanBuild } from '@/data/titan-build';
 import { openTestDatabase } from '@/integrations/test-utils';
 
@@ -16,6 +16,14 @@ describe('scheduled blocks', () => {
 
     await deleteBlock(db, 'next');
     expect((await listBlocks(db)).map((block) => block.id)).toEqual(['titan-build']);
+  });
+
+  it('saves shifted sessions with the block', async () => {
+    const { db } = openTestDatabase();
+    await initializeDatabase(db);
+    await saveMoves(db, titanBuild, [{ from: '2026-11-30', to: '2026-12-01' }]);
+
+    expect((await listBlocks(db))[0].moves).toEqual([{ from: '2026-11-30', to: '2026-12-01' }]);
   });
 
   it('keeps every block when a version 2 database migrates', async () => {

@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { titanBuild } from '@/data/titan-build';
-import type { Away, Block, DailySteps, DayActivityTotal, DayWalks, Evidence, EvidenceKind, LocalDate, LoggedRun, RunType } from '@/data/types';
+import type { Away, Block, DailySteps, DayActivityTotal, DayWalks, Evidence, EvidenceKind, LocalDate, LoggedRun, RunType, SessionMove } from '@/data/types';
 import type { EarlierBest, SetTotal } from '@/data/periods';
 import type { RecapEvidence, SetSource, VolumeSet } from '@/data/volume';
 import type { ActivitySource } from '@/integrations/types';
@@ -209,6 +209,10 @@ export const listBlocks = async (db: SQLiteDatabase) =>
 /** Schedules a block. It takes over on its start date; see `blockOn`. */
 export const addBlock = (db: SQLiteDatabase, block: Block) =>
   db.runAsync('INSERT INTO blocks (id, definition) VALUES (?, ?)', block.id, JSON.stringify(block));
+
+/** Saves a block's shifted sessions. */
+export const saveMoves = (db: SQLiteDatabase, block: Block, moves: SessionMove[]) =>
+  db.runAsync('UPDATE blocks SET definition = ? WHERE id = ?', JSON.stringify({ ...block, moves }), block.id);
 
 export const deleteBlock = (db: SQLiteDatabase, id: string) => db.runAsync('DELETE FROM blocks WHERE id = ?', id);
 

@@ -6,7 +6,7 @@ import { Marker } from '@/components/ui/marker';
 import { PressScale } from '@/components/ui/press-scale';
 import { Rule } from '@/components/ui/rule';
 import { Text } from '@/components/ui/text';
-import { formatRange, type DayPlan } from '@/data/schedule';
+import { formatDay, formatRange, type DayPlan } from '@/data/schedule';
 import type { ExerciseTemplate } from '@/data/types';
 import { useTheme } from '@/theme/theme-provider';
 import { border, minTouch, space } from '@/theme/tokens';
@@ -45,7 +45,9 @@ export const DayCard = ({ plan, dateLabel, onStart, done = false, onSeeDay }: Pr
       return (
         <View style={{ gap: space.xs }}>
           <Text variant="display" size="lg">Recovery</Text>
-          <Text tone="muted">Walk and rest. Aim for 10,000 steps.</Text>
+          <Text tone="muted">
+            {plan.movedTo ? `Session moved to ${formatDay(plan.movedTo)}.` : 'Walk and rest. Aim for 10,000 steps.'}
+          </Text>
         </View>
       );
     }
@@ -57,7 +59,7 @@ export const DayCard = ({ plan, dateLabel, onStart, done = false, onSeeDay }: Pr
             <Marker kind="strength" />
             <Text variant="label" tone="ink">Strength</Text>
           </View>
-          <Text variant="label">{sets} sets</Text>
+          <Text variant="label">{plan.movedFrom ? `From ${formatDay(plan.movedFrom)} · ` : ''}{sets} sets</Text>
         </View>
         <Text variant="display" size="lg">{plan.session.title}</Text>
         {plan.session.exercises.map((exercise) => (
