@@ -431,6 +431,10 @@ const RecapScreen = () => {
 
       {canShareImage && loaded && !loaded.recap.empty && <Button label="Share as image" onPress={share} />}
 
+      {kind === 'year' && (
+        <Button label={`${period.start.slice(0, 4)} Wrapped`} variant="secondary" forward onPress={() => router.push({ pathname: '/wrapped', params: { year: period.start.slice(0, 4) } })} />
+      )}
+
       {garmin && kind === 'year' && (
         <View style={{ gap: space.sm }}>
           <Button

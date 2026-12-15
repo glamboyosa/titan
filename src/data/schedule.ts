@@ -1,4 +1,4 @@
-import type { Away, Block, LocalDate, Phase, SessionTemplate, Weekday } from '@/data/types';
+import type { Away, Block, LocalDate, Phase, SessionMove, SessionTemplate, Weekday } from '@/data/types';
 
 const dayMs = 86_400_000;
 
@@ -30,7 +30,7 @@ export const weekdayOf = (date: LocalDate): Weekday => {
 /** Monday of the week containing `date`. */
 export const startOfWeek = (date: LocalDate) => addDays(date, 1 - weekdayOf(date));
 
-const weekdayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+export const weekdayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export const dayOfMonth = (date: LocalDate) => Number(date.slice(8, 10));
@@ -54,10 +54,13 @@ export const formatRange = (start: LocalDate, end: LocalDate) => {
 export type DayPlan =
   | { kind: 'outside' }
   | { kind: 'away'; week: number; phase: Phase; away: Away }
-  | { kind: 'rest'; week: number; phase: Phase }
-  | { kind: 'session'; week: number; phase: Phase; session: SessionTemplate };
+  | { kind: 'rest'; week: number; phase: Phase; movedTo?: LocalDate }
+  | { kind: 'session'; week: number; phase: Phase; session: SessionTemplate; movedFrom?: LocalDate };
 
-/** Resolves what the block asks for on a date. Away dates replace the session but keep the week and phase. */
+/**
+ * Resolves what the block asks for on a date. Away dates replace the session but keep the week and
+ * phase. A moved session shows on the day it moved to, and the day it left becomes a rest day.
+ */
 export const dayPlan = (block: Block, date: LocalDate, away: Away[]): DayPlan => {
   const offset = daysBetween(block.startDate, date);
   if (offset < 0 || offset >= block.weeks * 7) return { kind: 'outside' };
@@ -69,9 +72,84 @@ export const dayPlan = (block: Block, date: LocalDate, away: Away[]): DayPlan =>
   const trip = away.find((entry) => entry.startDate <= date && date <= entry.endDate);
   if (trip) return { kind: 'away', week, phase, away: trip };
 
+  const moves = block.moves ?? [];
+  const arriving = moves.find((move) => move.to === date);
+  if (arriving) {
+    const session = block.sessions.find((entry) => entry.weekday === weekdayOf(arriving.from));
+    if (session) return { kind: 'session', week, phase, session, movedFrom: arriving.from };
+  }
+  const leaving = moves.find((move) => move.from === date);
+  if (leaving) return { kind: 'rest', week, phase, movedTo: leaving.to };
+
   const session = block.sessions.find((entry) => entry.weekday === weekdayOf(date));
   return session ? { kind: 'session', week, phase, session } : { kind: 'rest', week, phase };
 };
+
+// The gym is shut on Sundays, so a shifted session lands Monday to Saturday.
+const lastGymWeekday = 6;
+
+/**
+ * The block's moves after the session on `from` shifts to `to`, or null when it can't. A session
+ * already on `to` is pushed to the next day, and so on, until one lands on a free day. Away days are
+ * skipped. Null when the push runs past Saturday, or would move a session off a day in `logged`
+ * (days with sets logged, whose session is already under way or done).
+ */
+export const shiftSession = (
+  block: Block,
+  away: Away[],
+  from: LocalDate,
+  to: LocalDate,
+  logged: Set<LocalDate>,
+): SessionMove[] | null => {
+  const weekStart = startOfWeek(from);
+  const days = Array.from({ length: lastGymWeekday }, (_, index) => addDays(weekStart, index));
+  const isAway = (date: LocalDate) => dayPlan(block, date, away).kind === 'away';
+  if (to === from || !days.includes(to) || isAway(to) || isAway(from) || logged.has(from)) return null;
+
+  // Each day's session, named by the day the block first planned it. Read without away dates, so a
+  // session moved onto a day later marked away keeps its move.
+  const holders = new Map(
+    days.map((date) => {
+      const plan = dayPlan(block, date, []);
+      return [date, plan.kind === 'session' ? (plan.movedFrom ?? date) : null] as const;
+    }),
+  );
+  const shifted = new Map(holders);
+  let carried = shifted.get(from) ?? null;
+  if (!carried) return null;
+  shifted.set(from, null);
+  for (let date = to; carried; date = addDays(date, 1)) {
+    if (!days.includes(date)) return null;
+    if (isAway(date)) continue;
+    const pushed: LocalDate | null = shifted.get(date) ?? null;
+    shifted.set(date, carried);
+    carried = pushed;
+  }
+  if (days.some((date) => shifted.get(date) !== holders.get(date) && logged.has(date))) return null;
+
+  const otherWeeks = (block.moves ?? []).filter((move) => !days.includes(move.from));
+  const thisWeek = days.flatMap((date) => {
+    const original = shifted.get(date);
+    return original && original !== date ? [{ from: original, to: date }] : [];
+  });
+  return [...otherWeeks, ...thisWeek];
+};
+
+/** The days from today to Saturday that the session on `from` can shift to. */
+export const shiftTargets = (block: Block, away: Away[], from: LocalDate, today: LocalDate, logged: Set<LocalDate>) =>
+  Array.from({ length: lastGymWeekday }, (_, index) => addDays(startOfWeek(from), index)).filter(
+    (date) => date >= today && shiftSession(block, away, from, date, logged) !== null,
+  );
+
+/**
+ * The days a session already logged on `from` can shift to with its sets: later days this week, up
+ * to today. For a session done today but logged under its planned day. Past weeks stay as they are.
+ * `logged` leaves out `from`, since its sets move too.
+ */
+export const loggedShiftTargets = (block: Block, away: Away[], from: LocalDate, today: LocalDate, logged: Set<LocalDate>) =>
+  startOfWeek(from) === startOfWeek(today)
+    ? shiftTargets(block, away, from, addDays(from, 1), logged).filter((date) => date <= today)
+    : [];
 
 /**
  * Planned sessions between two dates, inclusive, each judged by the block that plans that day.

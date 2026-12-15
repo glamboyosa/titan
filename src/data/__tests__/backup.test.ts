@@ -1,5 +1,6 @@
 import { exportBackup, importBackup, mergeBackup, parseBackup } from '@/data/backup';
-import { addAway, deleteAway, deleteSet, initializeDatabase, insertSet, listAway, listStepsBetween, setRunType, upsertSteps, listRuns, listSetsBetween, listSetsOn, replaceGarminSets, schemaVersion, tickRun } from '@/data/db';
+import { addAway, deleteAway, deleteSet, initializeDatabase, insertSet, listAway, listBlocks, listStepsBetween, setRunType, upsertSteps, listRuns, listSetsBetween, listSetsOn, replaceGarminSets, saveMovesWithSets, schemaVersion, tickRun } from '@/data/db';
+import { titanBuild } from '@/data/titan-build';
 import { openTestDatabase } from '@/integrations/test-utils';
 
 const seeded = async () => {
@@ -69,6 +70,25 @@ describe('mergeBackup', () => {
     expect(await listSetsOn(pixel, '2026-11-30')).toMatchObject([{ exercise: 'Leg press', weightKg: 100 }]);
     expect(await listRuns(pixel, '2026-11-30', '2026-11-30')).toMatchObject([{ runType: 'easy' }]);
     expect(await listAway(pixel)).toHaveLength(1);
+  });
+
+  it('moves a logged session on the other phone without doubling its sets', async () => {
+    const iphone = await seeded();
+    const base = await exportBackup(iphone);
+    const { db: pixel } = openTestDatabase();
+    await initializeDatabase(pixel);
+    await mergeBackup(pixel, base);
+    const moves = [{ from: '2026-11-30', to: '2026-12-01' }];
+    await saveMovesWithSets(iphone, titanBuild, moves, '2026-11-30', '2026-12-01');
+
+    await mergeBackup(pixel, await exportBackup(iphone), base);
+    await mergeBackup(iphone, await exportBackup(pixel), base);
+
+    for (const phone of [iphone, pixel]) {
+      expect(await listSetsOn(phone, '2026-11-30')).toEqual([]);
+      expect(await listSetsOn(phone, '2026-12-01')).toHaveLength(1);
+      expect((await listBlocks(phone))[0].moves).toEqual(moves);
+    }
   });
 
   it('drops a watch’s copy of a day once that day has sets logged in Titan', async () => {

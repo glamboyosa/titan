@@ -12,6 +12,14 @@ jest.mock('@/integrations/secure-storage', () => ({
   deleteItemAsync: async (key: string) => void mockStored.delete(key),
 }));
 jest.mock('@/integrations/sync-log', () => ({ logSync: jest.fn() }));
+const mockKv = new Map<string, string>();
+jest.mock('expo-sqlite/kv-store', () => ({
+  __esModule: true,
+  default: {
+    getItemAsync: async (key: string) => mockKv.get(key) ?? null,
+    setItemAsync: async (key: string, value: string) => void mockKv.set(key, value),
+  },
+}));
 
 const now = new Date('2026-12-01T09:00:00.000Z');
 
@@ -39,6 +47,7 @@ const puts = (fetchMock: ReturnType<typeof mockFetch>, path: string) =>
 describe('syncWithSite', () => {
   beforeEach(() => {
     mockStored.clear();
+    mockKv.clear();
     mockStored.set('site.token', 'test-token-long-enough');
   });
 
@@ -67,10 +76,36 @@ describe('syncWithSite', () => {
     expect(fetchMock.mock.calls[0][1]?.headers.Authorization).toBe('Bearer test-token-long-enough');
     expect(bodyOf(puts(fetchMock, '/api/titan/sync')[0]).baseRevision).toBe(0);
     expect(bodyOf(puts(fetchMock, '/api/titan/summary')[0])).toMatchObject({ version: 1, timeZone: expect.any(String) });
+    // 1 December: the year so far is 335 days, and 30 November had a logged set.
+    const wrapped = bodyOf(puts(fetchMock, '/api/titan/wrapped')[0]);
+    expect(wrapped).toMatchObject({ version: 1, year: '2026', through: '2026-12-01', activeDays: 1, lifting: { sets: 1, since: '2026-11-30' } });
+    expect(wrapped.days).toHaveLength(335);
+    expect(wrapped.days.at(-2)).toBe('1');
 
     await syncWithSite(db, now);
     expect(puts(fetchMock, '/api/titan/sync')).toHaveLength(1);
     expect(puts(fetchMock, '/api/titan/summary')).toHaveLength(1);
+    expect(puts(fetchMock, '/api/titan/wrapped')).toHaveLength(1);
+  });
+
+  it('logs a failed Wrapped, still reports a merged history, and sends the Wrapped again next sync', async () => {
+    const db = await phone();
+    const other = await phone();
+    await insertSet(other, { date: '2026-11-29', exercise: 'Row', setIndex: 1, weightKg: 40, reps: 10 });
+    const otherBackup = packed(await exportBackup(other));
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (url, init) => {
+      if (url.endsWith('/api/titan/sync') && init?.method !== 'PUT') return fakeResponse({ revision: 1, backup: otherBackup });
+      if (url.endsWith('/api/titan/wrapped') && puts(fetchMock, '/api/titan/wrapped').length === 1) {
+        return fakeResponse('missing', { status: 404 });
+      }
+      return fakeResponse({ status: 'saved', revision: 2 });
+    });
+
+    expect(await syncWithSite(db, now)).toBe(true);
+    expect(puts(fetchMock, '/api/titan/summary')).toHaveLength(1);
+    await syncWithSite(db, now);
+    expect(puts(fetchMock, '/api/titan/wrapped')).toHaveLength(2);
   });
 
   it('merges another phone’s upload and tries again when it lost the race', async () => {

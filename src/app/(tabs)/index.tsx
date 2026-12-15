@@ -6,6 +6,7 @@ import { AppState, View } from 'react-native';
 import { Screen } from '@/components/screen';
 import { DayCard } from '@/components/today/day-card';
 import { RunsCard } from '@/components/today/runs-card';
+import { ShiftSession } from '@/components/today/shift-session';
 import { WalkLog } from '@/components/today/walk-log';
 import { WeekStrip } from '@/components/today/week-strip';
 import { Button } from '@/components/ui/button';
@@ -28,7 +29,7 @@ const sourceNames: Record<ActivitySource, string> = { strava: 'Strava', garmin: 
 
 const TodayScreen = () => {
   const db = useSQLiteContext();
-  const { training } = useTraining();
+  const { training, reload } = useTraining();
   const [selected, setSelected] = useState<LocalDate>();
   const [runs, setRuns] = useState<LoggedRun[]>();
   const [steps, setSteps] = useState<DailySteps | null>(null);
@@ -104,6 +105,9 @@ const TodayScreen = () => {
   // Blocks start on Mondays, so one block plans the whole week on screen.
   const weekBlock = training.blockFor(weekStart) ?? block;
   const inBlock = todayPlan.kind !== 'outside';
+  const selectedPlan = dayPlan(weekBlock, day, training.away);
+  // A count still loading, or for another day, never shows a session as done.
+  const dayDone = titanSets?.day === day && sessionDone(selectedPlan, titanSets.count);
 
   return (
     <Screen
@@ -124,13 +128,26 @@ const TodayScreen = () => {
       />
       <DayCard
         key={day}
-        plan={dayPlan(weekBlock, day, training.away)}
+        plan={selectedPlan}
         dateLabel={day === today ? 'Today' : formatDay(day)}
         onStart={day <= today ? () => router.push({ pathname: '/session/[date]', params: { date: day } }) : undefined}
-        // A count still loading, or for another day, never shows a session as done.
-        done={titanSets?.day === day && sessionDone(dayPlan(weekBlock, day, training.away), titanSets.count)}
+        done={dayDone}
         onSeeDay={day <= today ? () => router.push({ pathname: '/recap', params: { period: 'day', date: day } }) : undefined}
       />
+      {selectedPlan.kind === 'session' && (
+        <ShiftSession
+          key={`shift-${day}`}
+          block={weekBlock}
+          away={training.away}
+          day={day}
+          today={today}
+          onShifted={(to) => {
+            setSelected(to);
+            reload();
+            reloadProof();
+          }}
+        />
+      )}
 
       {steps && (
         <View

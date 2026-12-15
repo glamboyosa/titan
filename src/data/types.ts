@@ -41,6 +41,9 @@ export type RunType = 'long' | 'speed' | 'easy';
 
 export type RunTarget = { type: RunType; minMinutes: number; maxMinutes: number };
 
+/** The session the block plans on `from` happens on `to` instead, in the same week. */
+export type SessionMove = { from: LocalDate; to: LocalDate };
+
 export type Block = {
   id: string;
   name: string;
@@ -49,6 +52,8 @@ export type Block = {
   phases: Phase[];
   sessions: SessionTemplate[];
   runTargets: RunTarget[];
+  /** Sessions the user shifted to another day. Kept in the block so both phones and the site sync them. */
+  moves?: SessionMove[];
 };
 
 export type Away = { id: number; startDate: LocalDate; endDate: LocalDate; note: string };
@@ -78,3 +83,6 @@ export type DayWalks = { date: LocalDate; walks: number; minutes: number; km: nu
 
 /** A day's step total from Garmin's daily summary, with the goal Garmin set for that day. */
 export type DailySteps = { date: LocalDate; steps: number; goal: number | null };
+
+/** A day's strength sessions or runs from one source, added up. `longestKm` is its longest single activity. */
+export type DayActivityTotal = { date: LocalDate; kind: 'strength' | 'run'; minutes: number; km: number; longestKm: number };

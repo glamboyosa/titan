@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { titanBuild } from '@/data/titan-build';
-import type { Away, Block, DailySteps, DayWalks, Evidence, EvidenceKind, LocalDate, LoggedRun, RunType } from '@/data/types';
+import type { Away, Block, DailySteps, DayActivityTotal, DayWalks, Evidence, EvidenceKind, LocalDate, LoggedRun, RunType, SessionMove } from '@/data/types';
 import type { EarlierBest, SetTotal } from '@/data/periods';
 import type { RecapEvidence, SetSource, VolumeSet } from '@/data/volume';
 import type { ActivitySource } from '@/integrations/types';
@@ -209,6 +209,29 @@ export const listBlocks = async (db: SQLiteDatabase) =>
 /** Schedules a block. It takes over on its start date; see `blockOn`. */
 export const addBlock = (db: SQLiteDatabase, block: Block) =>
   db.runAsync('INSERT INTO blocks (id, definition) VALUES (?, ?)', block.id, JSON.stringify(block));
+
+/** Saves a block's shifted sessions. */
+export const saveMoves = (db: SQLiteDatabase, block: Block, moves: SessionMove[]) =>
+  db.runAsync('UPDATE blocks SET definition = ? WHERE id = ?', JSON.stringify({ ...block, moves }), block.id);
+
+/**
+ * Moves the sets logged in Titan on one day to another and saves the block's shifted sessions.
+ * Re-inserted rather than updated, so the old rows leave deletion markers for the other phone. A
+ * session already sent to Garmin stays sent under its new day.
+ */
+export const saveMovesWithSets = (db: SQLiteDatabase, block: Block, moves: SessionMove[], from: LocalDate, to: LocalDate) =>
+  db.withTransactionAsync(async () => {
+    await db.runAsync(
+      `INSERT INTO set_logs (date, exercise, set_index, weight_kg, reps, rir, completed_at, source)
+         SELECT ?, exercise, set_index, weight_kg, reps, rir, completed_at, source FROM set_logs
+         WHERE source = 'titan' AND date = ? ORDER BY id`,
+      to,
+      from,
+    );
+    await db.runAsync("DELETE FROM set_logs WHERE source = 'titan' AND date = ?", from);
+    await db.runAsync('INSERT OR IGNORE INTO garmin_sent (date) SELECT ? FROM garmin_sent WHERE date = ?', to, from);
+    await saveMoves(db, block, moves);
+  });
 
 export const deleteBlock = (db: SQLiteDatabase, id: string) => db.runAsync('DELETE FROM blocks WHERE id = ?', id);
 
@@ -613,7 +636,35 @@ export const listWalksBetween = (db: SQLiteDatabase, from: LocalDate, to: LocalD
     to,
   );
 
-/** Sets logged in Titan per day, newest first: where the site looks for the last finished session. */
+/**
+ * Each day's strength sessions and runs from one source, added up. Strava and Garmin both report
+ * the same watch activity, so a day takes Strava's, then Garmin's, then manually logged ones. As
+ * in `listRuns`, a copy with no duration (a recording stopped at once) goes last.
+ */
+export const listActivityTotalsBetween = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>
+  db.getAllAsync<DayActivityTotal>(
+    `WITH by_source AS (
+       SELECT date, kind, SUM(COALESCE(duration_min, 0)) AS minutes, SUM(COALESCE(distance_km, 0)) AS km,
+         MAX(COALESCE(distance_km, 0)) AS longestKm,
+         ROW_NUMBER() OVER (
+           PARTITION BY date, kind
+           ORDER BY SUM(COALESCE(duration_min, 0)) = 0 AND source != 'manual', CASE source WHEN 'strava' THEN 0 WHEN 'garmin' THEN 1 ELSE 2 END
+         ) AS rank
+       FROM evidence WHERE kind IN ('strength', 'run') AND date BETWEEN ? AND ? GROUP BY date, kind, source
+     )
+     SELECT date, kind, minutes, km, longestKm FROM by_source WHERE rank = 1 ORDER BY date`,
+    from,
+    to,
+  );
+
+/** Days with a gym check-in, per year, up to and including `to`. GymMaster history goes back years. */
+export const listVisitYears = (db: SQLiteDatabase, to: LocalDate) =>
+  db.getAllAsync<{ year: string; visits: number }>(
+    "SELECT substr(date, 1, 4) AS year, COUNT(DISTINCT date) AS visits FROM evidence WHERE kind = 'visit' AND date <= ? GROUP BY year ORDER BY year",
+    to,
+  );
+
+/** Sets logged in Titan per day, newest first: where the site looks for the last session. */
 export const listTitanSetCountsBetween = (db: SQLiteDatabase, from: LocalDate, to: LocalDate) =>
   db.getAllAsync<{ date: LocalDate; count: number }>(
     "SELECT date, COUNT(*) AS count FROM set_logs WHERE source = 'titan' AND date BETWEEN ? AND ? GROUP BY date ORDER BY date DESC",
