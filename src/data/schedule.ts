@@ -142,6 +142,16 @@ export const shiftTargets = (block: Block, away: Away[], from: LocalDate, today:
   );
 
 /**
+ * The days a session already logged on `from` can shift to with its sets: later days this week, up
+ * to today. For a session done today but logged under its planned day. Past weeks stay as they are.
+ * `logged` leaves out `from`, since its sets move too.
+ */
+export const loggedShiftTargets = (block: Block, away: Away[], from: LocalDate, today: LocalDate, logged: Set<LocalDate>) =>
+  startOfWeek(from) === startOfWeek(today)
+    ? shiftTargets(block, away, from, addDays(from, 1), logged).filter((date) => date <= today)
+    : [];
+
+/**
  * Planned sessions between two dates, inclusive, each judged by the block that plans that day.
  * Used to show what an away trip skips.
  */

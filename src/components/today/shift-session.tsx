@@ -1,13 +1,15 @@
+import { useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import { Button } from '@/components/ui/button';
 import { PressScale } from '@/components/ui/press-scale';
 import { Text } from '@/components/ui/text';
-import { listSetCountsBetween, saveMoves } from '@/data/db';
-import { addDays, dayOfMonth, formatDay, shiftSession, shiftTargets, startOfWeek, weekdayName } from '@/data/schedule';
+import { countTitanSetsOn, listSetCountsBetween, saveMoves, saveMovesWithSets } from '@/data/db';
+import { addDays, dayOfMonth, formatDay, loggedShiftTargets, shiftSession, shiftTargets, startOfWeek, weekdayName } from '@/data/schedule';
 import type { Away, Block, LocalDate } from '@/data/types';
+import { onSynced, syncSettled } from '@/hooks/use-sync';
 import { useTheme } from '@/theme/theme-provider';
 import { border, minTouch, space } from '@/theme/tokens';
 
@@ -20,21 +22,33 @@ type Props = {
   onShifted: (to: LocalDate) => void;
 };
 
-/** Moves the day's session to a later day this week, pushing the sessions after it along. */
+/**
+ * Moves the day's session to another day this week, pushing the sessions after it along. Sets
+ * already logged in Titan go with it.
+ */
 export const ShiftSession = ({ block, away, day, today, onShifted }: Props) => {
   const db = useSQLiteContext();
   const { colors } = useTheme();
   const [open, setOpen] = useState(false);
-  const [logged, setLogged] = useState<Set<LocalDate>>();
+  const [week, setWeek] = useState<{ logged: Set<LocalDate>; hasSets: boolean }>();
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
+  const loadWeek = useCallback(() => {
     const weekStart = startOfWeek(day);
-    listSetCountsBetween(db, weekStart, addDays(weekStart, 6)).then((rows) => setLogged(new Set(rows.map((row) => row.date))));
+    Promise.all([listSetCountsBetween(db, weekStart, addDays(weekStart, 6)), countTitanSetsOn(db, day)]).then(([rows, count]) => {
+      const hasSets = count > 0;
+      // The day's own sets don't hold the session there, since they move with it.
+      setWeek({ hasSets, logged: new Set(rows.map((row) => row.date).filter((date) => !hasSets || date !== day)) });
+    });
   }, [db, day]);
 
-  if (!logged) return null;
-  const targets = shiftTargets(block, away, day, today, logged);
+  // Sets change in a session, and when a sync brings them from the other phone.
+  useFocusEffect(loadWeek);
+  useEffect(() => onSynced(loadWeek), [loadWeek]);
+
+  if (!week) return null;
+  const { logged, hasSets } = week;
+  const targets = (hasSets ? loggedShiftTargets : shiftTargets)(block, away, day, today, logged);
   if (targets.length === 0) return null;
 
   const shift = async (to: LocalDate) => {
@@ -42,7 +56,9 @@ export const ShiftSession = ({ block, away, day, today, onShifted }: Props) => {
     if (saving || !moves) return;
     setSaving(true);
     try {
-      await saveMoves(db, block, moves);
+      // A sync writes in a transaction on this same connection, which the move's would break.
+      await syncSettled();
+      await (hasSets ? saveMovesWithSets(db, block, moves, day, to) : saveMoves(db, block, moves));
       onShifted(to);
     } finally {
       setSaving(false);

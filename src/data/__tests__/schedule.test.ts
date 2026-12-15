@@ -1,4 +1,4 @@
-import { addDays, blockOn, currentBlock, daysBetween, dayPlan, formatDay, formatRange, nextBlock, sessionsBetween, shiftSession, shiftTargets, startOfWeek, toLocalDate, weekdayOf } from '@/data/schedule';
+import { addDays, blockOn, currentBlock, daysBetween, dayPlan, formatDay, formatRange, nextBlock, sessionsBetween, loggedShiftTargets, shiftSession, shiftTargets, startOfWeek, toLocalDate, weekdayOf } from '@/data/schedule';
 import { titanBuild } from '@/data/titan-build';
 import type { Away, Block } from '@/data/types';
 
@@ -209,6 +209,12 @@ describe('shifting sessions', () => {
   it('keeps moves from other weeks', () => {
     const earlier = shifted(titanBuild, '2026-11-23', '2026-11-25');
     expect(shifted(earlier, '2026-11-30', '2026-12-01').moves).toContainEqual({ from: '2026-11-23', to: '2026-11-25' });
+  });
+
+  it('offers a logged session only later days up to today, this week', () => {
+    expect(loggedShiftTargets(titanBuild, noAway, '2026-11-30', '2026-12-02', none)).toEqual(['2026-12-01', '2026-12-02']);
+    expect(loggedShiftTargets(titanBuild, noAway, '2026-11-30', '2026-11-30', none)).toEqual([]);
+    expect(loggedShiftTargets(titanBuild, noAway, '2026-11-30', '2026-12-07', none)).toEqual([]);
   });
 
   it('offers days from today to Saturday that fit', () => {

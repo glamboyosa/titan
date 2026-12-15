@@ -134,7 +134,7 @@ const TodayScreen = () => {
         done={dayDone}
         onSeeDay={day <= today ? () => router.push({ pathname: '/recap', params: { period: 'day', date: day } }) : undefined}
       />
-      {selectedPlan.kind === 'session' && !dayDone && (
+      {selectedPlan.kind === 'session' && (
         <ShiftSession
           key={`shift-${day}`}
           block={weekBlock}
@@ -144,6 +144,7 @@ const TodayScreen = () => {
           onShifted={(to) => {
             setSelected(to);
             reload();
+            reloadProof();
           }}
         />
       )}

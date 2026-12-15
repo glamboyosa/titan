@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { addBlock, deleteBlock, initializeDatabase, listBlocks, saveMoves } from '@/data/db';
+import { addBlock, countTitanSetsOn, deleteBlock, initializeDatabase, insertSet, listBlocks, saveMoves, saveMovesWithSets } from '@/data/db';
 import { titanBuild } from '@/data/titan-build';
 import { openTestDatabase } from '@/integrations/test-utils';
 
@@ -24,6 +24,22 @@ describe('scheduled blocks', () => {
     await saveMoves(db, titanBuild, [{ from: '2026-11-30', to: '2026-12-01' }]);
 
     expect((await listBlocks(db))[0].moves).toEqual([{ from: '2026-11-30', to: '2026-12-01' }]);
+  });
+
+  it('moves logged sets with the session and marks the old rows deleted', async () => {
+    const { db } = openTestDatabase();
+    await initializeDatabase(db);
+    const moves = [{ from: '2026-11-30', to: '2026-12-01' }];
+    await insertSet(db, { date: '2026-11-30', exercise: 'Cable fly', setIndex: 1, weightKg: 65, reps: 13 });
+    await insertSet(db, { date: '2026-12-03', exercise: 'Cable fly', setIndex: 1, weightKg: 65, reps: 12 });
+    await saveMovesWithSets(db, titanBuild, moves, '2026-11-30', '2026-12-01');
+
+    expect((await listBlocks(db))[0].moves).toEqual(moves);
+    expect(await countTitanSetsOn(db, '2026-11-30')).toBe(0);
+    expect(await countTitanSetsOn(db, '2026-12-01')).toBe(1);
+    expect(await countTitanSetsOn(db, '2026-12-03')).toBe(1);
+    const markers = await db.getAllAsync<{ entry_key: string }>("SELECT entry_key FROM deletions WHERE table_name = 'set_logs'");
+    expect(markers.map((marker) => JSON.parse(marker.entry_key)[0])).toEqual(['2026-11-30']);
   });
 
   it('keeps every block when a version 2 database migrates', async () => {

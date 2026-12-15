@@ -214,6 +214,25 @@ export const addBlock = (db: SQLiteDatabase, block: Block) =>
 export const saveMoves = (db: SQLiteDatabase, block: Block, moves: SessionMove[]) =>
   db.runAsync('UPDATE blocks SET definition = ? WHERE id = ?', JSON.stringify({ ...block, moves }), block.id);
 
+/**
+ * Moves the sets logged in Titan on one day to another and saves the block's shifted sessions.
+ * Re-inserted rather than updated, so the old rows leave deletion markers for the other phone. A
+ * session already sent to Garmin stays sent under its new day.
+ */
+export const saveMovesWithSets = (db: SQLiteDatabase, block: Block, moves: SessionMove[], from: LocalDate, to: LocalDate) =>
+  db.withTransactionAsync(async () => {
+    await db.runAsync(
+      `INSERT INTO set_logs (date, exercise, set_index, weight_kg, reps, rir, completed_at, source)
+         SELECT ?, exercise, set_index, weight_kg, reps, rir, completed_at, source FROM set_logs
+         WHERE source = 'titan' AND date = ? ORDER BY id`,
+      to,
+      from,
+    );
+    await db.runAsync("DELETE FROM set_logs WHERE source = 'titan' AND date = ?", from);
+    await db.runAsync('INSERT OR IGNORE INTO garmin_sent (date) SELECT ? FROM garmin_sent WHERE date = ?', to, from);
+    await saveMoves(db, block, moves);
+  });
+
 export const deleteBlock = (db: SQLiteDatabase, id: string) => db.runAsync('DELETE FROM blocks WHERE id = ?', id);
 
 export const listAway = (db: SQLiteDatabase) =>

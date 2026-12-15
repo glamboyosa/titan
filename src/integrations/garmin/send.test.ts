@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { Decoder, Stream } from '@garmin/fitsdk';
 
-import { initializeDatabase, insertSet, listStepsBetween, listWalksBetween, logWalk, upsertEvidence, upsertSteps } from '@/data/db';
+import { initializeDatabase, insertSet, listStepsBetween, listWalksBetween, logWalk, saveMovesWithSets, upsertEvidence, upsertSteps } from '@/data/db';
+import { titanBuild } from '@/data/titan-build';
 import { fetchWeightKg, uploadActivityFile } from '@/integrations/garmin';
 import { sendSessionsToGarmin, sendWalksToGarmin } from '@/integrations/garmin/send';
 import { openTestDatabase } from '@/integrations/test-utils';
@@ -36,6 +37,14 @@ describe('sendSessionsToGarmin', () => {
     jest.resetAllMocks();
     ({ db } = openTestDatabase());
     await initializeDatabase(db);
+  });
+
+  it('never sends a session again after it moves to another day', async () => {
+    await logSet(db, '2026-11-30', 'Cable fly');
+    await sendSessionsToGarmin(db, later);
+    await saveMovesWithSets(db, titanBuild, [{ from: '2026-11-30', to: '2026-12-01' }], '2026-11-30', '2026-12-01');
+
+    expect(await sendSessionsToGarmin(db, later)).toEqual([]);
   });
 
   it('sends only the Titan sessions Garmin has no strength activity for, once', async () => {
